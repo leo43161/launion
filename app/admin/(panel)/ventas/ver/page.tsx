@@ -71,7 +71,8 @@ function VerVenta() {
               muebles: v.items.map((x) => `${x.cantidad > 1 ? `${x.cantidad}× ` : ""}${x.nombre}`).join(", "),
               saldo: abierta && debe > 0 ? ars(debe) : null,
             })} />
-            <Link className="btn" href={`/admin/ventas/imprimir/?id=${v.id}`}><Icono n="print" />Imprimir ficha</Link>
+            <Link className="btn" href={`/admin/ventas/imprimir/?id=${v.id}`}><Icono n="print" /><span className="hide-s">Imprimir ficha</span></Link>
+            <Link className="btn" href={`/admin/ventas/imprimir/?id=${v.id}&tipo=taller`}><Icono n="print" /><span className="hide-s">PDF taller</span></Link>
           </div>
         </div>
         {v.estado === "pausa" && <div className="alert warn"><Icono n="pause" /><div><b>Venta en pausa.</b> {v.motivo_estado}</div></div>}
