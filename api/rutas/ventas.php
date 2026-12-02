@@ -29,7 +29,7 @@ function ventas_filas($donde = '1', $params = []) {
       " . PAGADO_SQL . ' AS pagado, ' . FINANCIADO_SQL . " AS financiado
     FROM ventas v JOIN clientes c ON c.id = v.cliente_id JOIN personas pe ON pe.id = c.persona_id
     JOIN empleados ev ON ev.id = v.vendedor_id JOIN personas pv ON pv.id = ev.persona_id
-    WHERE $donde ORDER BY v.numero DESC", $params)->fetchAll();
+    WHERE v.estado <> 'eliminada' AND ($donde) ORDER BY v.numero DESC", $params)->fetchAll();
 }
 
 function direccion_ver($id) {
@@ -120,7 +120,7 @@ function clientes_buscar() {
 function cliente_ver() {
   exigir('ventas.crear');
   $id = (int)($_GET['id'] ?? 0);
-  salir(['cliente' => cliente_datos($id), 'ventas' => consulta('SELECT id, numero FROM ventas WHERE cliente_id = ? ORDER BY numero', [$id])->fetchAll()]);
+  salir(['cliente' => cliente_datos($id), 'ventas' => consulta("SELECT id, numero FROM ventas WHERE cliente_id = ? AND estado <> 'eliminada' ORDER BY numero", [$id])->fetchAll()]);
 }
 
 /* ---------- validaciones ---------- */
@@ -228,10 +228,9 @@ function cliente_validar($c) {
   return ['persona' => $persona, 'telefonos' => $telefonos, 'email' => $email, 'direccion' => $direccion, 'tipo' => $tipo, 'margen' => $margen, 'comercio' => $comercio];
 }
 
-/** La venta completa del formulario (ver VentaGuardar en lib/tipos.ts). Todo en una transacción: cliente, venta, muebles, cobros e historial. */
-function venta_guardar() {
-  exigir('ventas.crear');
-  $e = entrada();
+/** Lo común del formulario al guardar y al editar: vendedor, cliente validado, muebles, entrega, subtotal, descuento, total y notas.
+    Los pagos y el crédito solo los usa el alta: al editar no se tocan los cobros (se corrigen desde la pestaña Pagos). */
+function venta_comun($e) {
   $c = (array)($e['cliente'] ?? []);
 
   // Pasos 1 y 2 · vendedor, cliente y datos comerciales
@@ -267,22 +266,44 @@ function venta_guardar() {
   }
   if (!$items) fallar('Agregá al menos un mueble.');
 
-  // Paso 4 · entrega y plan de pago
+  // Paso 4 · entrega
   $fecha_entrega = fecha($e, 'fecha_entrega', 'Fecha de entrega') ?? fallar('Poné la fecha de entrega prometida.');
   $tipo_entrega = in_array($e['tipo_entrega'] ?? '', ['envio', 'retiro'], true) ? $e['tipo_entrega'] : fallar('Elegí si es con envío o si retira en el showroom.');
   $subtotal = round($subtotal, 2);
   $descuento = round(numero($e, 'descuento', 0, $subtotal, 'Descuento') ?? 0, 2);
   $total = round($subtotal - $descuento, 2);
   $notas = texto($e, 'notas', 5000, 'Notas de la venta');
+  return compact('c', 'vendedor', 'cliente_datos', 'items', 'fecha_entrega', 'tipo_entrega', 'subtotal', 'descuento', 'total', 'notas');
+}
+
+/** Inserta los muebles de la venta y sus adjuntos. La foto es la del presupuesto o, si no tiene, la del modelo del catálogo. */
+function venta_items_insertar($venta, $items) {
+  foreach ($items as $x) {
+    $f = $x['fila'];
+    consulta('INSERT INTO ventas_items (venta_id, ' . implode(', ', array_keys($f)) . ', url_foto) VALUES (?' . str_repeat(', ?', count($f)) . ",
+      COALESCE((SELECT NULLIF(p.url_foto, '') FROM presupuestos p WHERE p.id = ?), (SELECT pf.url FROM productos_fotos pf WHERE pf.producto_id = ? ORDER BY pf.orden LIMIT 1)))",
+      array_merge([$venta], array_values($f), [$f['presupuesto_id'], $f['producto_id']]));
+    $item = (int)db()->lastInsertId();
+    foreach ($x['adjuntos'] as $url) consulta('INSERT INTO ventas_items_adjuntos (venta_item_id, url, subido_por) VALUES (?, ?, ?)', [$item, $url, usuario()['id']]);
+  }
+}
+
+/** La venta completa del formulario (ver VentaGuardar en lib/tipos.ts). Todo en una transacción: cliente, venta, muebles, cobros e historial. */
+function venta_guardar() {
+  exigir('ventas.crear');
+  $e = entrada();
+  $d = venta_comun($e);
+
+  // Paso 4 · plan de pago (solo al crear la venta)
   $pagos = [];
   foreach ((array)($e['pagos'] ?? []) as $i => $p) $pagos[] = cobro_datos($p, 'Anticipo ' . ($i + 1));
   if (!$pagos) fallar('Cargá el anticipo: cuánto paga hoy y cómo.');
   $pagado = round(array_sum(array_column($pagos, 'monto')), 2);
-  if ($pagado > $total) fallar('El anticipo (' . plata($pagado) . ') supera el total de la venta (' . plata($total) . ').');
+  if ($pagado > $d['total']) fallar('El anticipo (' . plata($pagado) . ') supera el total de la venta (' . plata($d['total']) . ').');
   $credito = null;
   if (!empty($e['credito'])) {
     $k = (array)$e['credito'];
-    $resto = round($total - $pagado, 2);
+    $resto = round($d['total'] - $pagado, 2);
     if ($resto <= 0) fallar('No queda saldo para financiar: el anticipo cubre el total.');
     $cuotas = numero($k, 'cuotas', 1, 999, 'Cantidad de cuotas') ?? fallar('Poné la cantidad de cuotas.');
     if ($cuotas != (int)$cuotas) fallar('La cantidad de cuotas va sin decimales.');
@@ -304,22 +325,14 @@ function venta_guardar() {
   for ($intento = 1; ; $intento++) {
     try {
       db()->beginTransaction();
-      $cliente = cliente_guardar((int)($c['id'] ?? 0), $cliente_datos);
+      $cliente = cliente_guardar((int)($d['c']['id'] ?? 0), $d['cliente_datos']);
       consulta('INSERT INTO ventas (numero, cliente_id, vendedor_id, creado_por, fecha_entrega, tipo_entrega, direccion_entrega_id, subtotal, descuento, total, notas)
         SELECT IFNULL(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ventas',
-        [$cliente['id'], $vendedor, usuario()['id'], $fecha_entrega, $tipo_entrega, $tipo_entrega === 'envio' ? $cliente['direccion_id'] : null, $subtotal, $descuento, $total, $notas]);
+        [$cliente['id'], $d['vendedor'], usuario()['id'], $d['fecha_entrega'], $d['tipo_entrega'], $d['tipo_entrega'] === 'envio' ? $cliente['direccion_id'] : null, $d['subtotal'], $d['descuento'], $d['total'], $d['notas']]);
       $venta = (int)db()->lastInsertId();
-      foreach ($items as $x) {
-        $f = $x['fila'];
-        // La foto del presupuesto o, si no tiene, la del modelo del catálogo
-        consulta('INSERT INTO ventas_items (venta_id, ' . implode(', ', array_keys($f)) . ', url_foto) VALUES (?' . str_repeat(', ?', count($f)) . ",
-          COALESCE((SELECT NULLIF(p.url_foto, '') FROM presupuestos p WHERE p.id = ?), (SELECT pf.url FROM productos_fotos pf WHERE pf.producto_id = ? ORDER BY pf.orden LIMIT 1)))",
-          array_merge([$venta], array_values($f), [$f['presupuesto_id'], $f['producto_id']]));
-        $item = (int)db()->lastInsertId();
-        foreach ($x['adjuntos'] as $url) consulta('INSERT INTO ventas_items_adjuntos (venta_item_id, url, subido_por) VALUES (?, ?, ?)', [$item, $url, usuario()['id']]);
-      }
-      foreach ($pagos as $p) cobro_insertar($venta, $pagado == $total && count($pagos) === 1 ? 'pago_total' : 'anticipo', $p, $vendedor);
-      if ($credito) cobro_insertar($venta, 'saldo', $credito, $vendedor);
+      venta_items_insertar($venta, $d['items']);
+      foreach ($pagos as $p) cobro_insertar($venta, $pagado == $d['total'] && count($pagos) === 1 ? 'pago_total' : 'anticipo', $p, $d['vendedor']);
+      if ($credito) cobro_insertar($venta, 'saldo', $credito, $d['vendedor']);
       historial($venta, 'Venta registrada');
       $numero = (int)consulta('SELECT numero FROM ventas WHERE id = ?', [$venta])->fetchColumn();
       db()->commit();
@@ -329,6 +342,46 @@ function venta_guardar() {
       if (!in_array($ex->errorInfo[1] ?? 0, [1062, 1213], true) || $intento === 3) throw $ex;
     }
   }
+}
+
+/** {id, ...} (VentaEditar en lib/tipos.ts): edita una venta ya creada (Plan B). No toca los cobros: el saldo se recalcula contra el
+    nuevo total y los pagos se corrigen desde la pestaña Pagos. Permite reasignar la venta a otro cliente. Mantiene número y fecha. */
+function venta_editar() {
+  exigir('ventas.anular');
+  $e = entrada();
+  $id = (int)($e['id'] ?? 0);
+  $v = consulta('SELECT v.id, v.numero, v.estado, ' . PAGADO_SQL . ' AS pagado FROM ventas v WHERE v.id = ?', [$id])->fetch() ?: fallar('No existe esa venta.', 404);
+  if (in_array($v['estado'], ['cancelada', 'eliminada'], true)) fallar('No se puede editar una venta ' . $v['estado'] . '.');
+  $d = venta_comun($e);
+  if ($d['total'] < round($v['pagado'], 2)) fallar('El total (' . plata($d['total']) . ') quedaría por debajo de lo ya cobrado (' . plata($v['pagado']) . '). Ajustá o anulá los cobros en Pagos antes de bajar el total.');
+  db()->beginTransaction();
+  $cliente = cliente_guardar((int)($d['c']['id'] ?? 0), $d['cliente_datos']);
+  consulta('UPDATE ventas SET cliente_id = ?, vendedor_id = ?, fecha_entrega = ?, tipo_entrega = ?, direccion_entrega_id = ?, subtotal = ?, descuento = ?, total = ?, notas = ? WHERE id = ?',
+    [$cliente['id'], $d['vendedor'], $d['fecha_entrega'], $d['tipo_entrega'], $d['tipo_entrega'] === 'envio' ? $cliente['direccion_id'] : null, $d['subtotal'], $d['descuento'], $d['total'], $d['notas'], $id]);
+  // ponytail: borra y reinserta los muebles; el taller (etapas de cada mueble) no está hecho, así que no hay progreso que perder. Si se construye, pasar a un update por id.
+  consulta('DELETE FROM ventas_items WHERE venta_id = ?', [$id]);
+  venta_items_insertar($id, $d['items']);
+  historial($id, 'Venta editada');
+  db()->commit();
+  salir(['id' => $id, 'numero' => (int)$v['numero']]);
+}
+
+/** {id, motivo}: elimina una venta. No se borra la fila: queda estado='eliminada' y se oculta de las listas y los reportes, pero la
+    venta, los muebles, los cobros y el historial quedan para tener registro. Anula sus cobros con el motivo (no usan la caja). */
+function venta_eliminar() {
+  exigir('ventas.anular');
+  $e = entrada();
+  $id = (int)($e['id'] ?? 0);
+  $motivo = texto($e, 'motivo', 2000, 'Motivo') ?? fallar('Escribí por qué se elimina la venta.');
+  $v = consulta('SELECT id, estado FROM ventas WHERE id = ?', [$id])->fetch() ?: fallar('No existe esa venta.', 404);
+  if ($v['estado'] === 'eliminada') fallar('La venta ya está eliminada.');
+  db()->beginTransaction();
+  consulta('UPDATE cobros SET anulado_en = NOW(), anulado_por = ?, motivo_anulacion = ? WHERE venta_id = ? AND anulado_en IS NULL',
+    [usuario()['id'], 'Venta eliminada: ' . $motivo, $id]);
+  consulta("UPDATE ventas SET estado = 'eliminada', motivo_estado = ?, cancelado_en = NOW() WHERE id = ?", [$motivo, $id]);
+  historial($id, 'Venta eliminada: ' . $motivo);
+  db()->commit();
+  salir(['ok' => true]);
 }
 
 /** Crea o actualiza al cliente con los datos de cliente_validar(). Devuelve [id, direccion_id]. Va dentro de una transacción. */
@@ -402,7 +455,7 @@ function venta_cobrar() {
   db()->beginTransaction();
   $v = consulta('SELECT v.id, v.estado, v.vendedor_id, v.total, ' . PAGADO_SQL . ' AS pagado FROM ventas v WHERE v.id = ? FOR UPDATE', [(int)($e['venta_id'] ?? 0)])->fetch();
   if (!$v) fallar('No existe esa venta.', 404);
-  if ($v['estado'] === 'cancelada') fallar('La venta está cancelada.');
+  if (in_array($v['estado'], ['cancelada', 'eliminada'], true)) fallar('La venta está ' . $v['estado'] . '.');
   $saldo = round($v['total'] - $v['pagado'], 2);
   if ($c['monto'] > $saldo) fallar('El monto supera el saldo (' . plata($saldo) . ').');
   cobro_insertar($v['id'], $c['monto'] == $saldo ? 'saldo' : 'pago_a_cuenta', $c, usuario()['empleado_id'] ?: $v['vendedor_id']);
@@ -430,7 +483,7 @@ function venta_estado() {
   exigir('ventas.crear');
   $e = entrada();
   $v = consulta('SELECT id, estado, fecha_entrega FROM ventas WHERE id = ?', [(int)($e['id'] ?? 0)])->fetch() ?: fallar('No existe esa venta.', 404);
-  if ($v['estado'] === 'cancelada') fallar('La venta está cancelada.');
+  if (in_array($v['estado'], ['cancelada', 'eliminada'], true)) fallar('La venta está ' . $v['estado'] . '.');
   db()->beginTransaction();
   if (isset($e['estado'])) {
     $estado = $e['estado'];

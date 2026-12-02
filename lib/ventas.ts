@@ -30,6 +30,7 @@ export const saldo = (v: { total: Monto | number; pagado: Monto | number }): num
 
 /** Cómo está la venta: cancelada y en pausa salen del estado; entregada, de la marca; atrasada, de la fecha prometida. */
 export function situacion(v: { estado: EstadoVenta; entregado_en: string | null; fecha_entrega: string }): { texto: string; tono: "ok" | "bad" | "warn" | "info" } {
+  if (v.estado === "eliminada") return { texto: "Eliminada", tono: "bad" };
   if (v.estado === "cancelada") return { texto: "Cancelada", tono: "bad" };
   if (v.entregado_en) return { texto: "Entregada", tono: "ok" };
   if (v.estado === "pausa") return { texto: "En pausa", tono: "warn" };

@@ -263,7 +263,7 @@ export interface UsuarioGuardar {
 // Total = renglones − descuento, sin recargos de tarjeta. Saldo = total − pagado. El crédito de la casa cuenta como pagado
 // (la deuda la siguen ellos con el Crédito Nº): "financiado" es esa parte.
 
-export type EstadoVenta = "activa" | "pausa" | "cancelada";
+export type EstadoVenta = "activa" | "pausa" | "cancelada" | "eliminada";
 export type TipoEntrega = "envio" | "retiro";
 export type EstadoCivil = "soltero" | "casado" | "union_convivencial" | "divorciado" | "viudo";
 export type Frecuencia = "semanal" | "quincenal" | "mensual";
@@ -511,6 +511,9 @@ export interface VentaGuardar {
   credito: { cuotas: number | null; monto_cuota: number | null; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string } | null;
 }
 
+/** Lo que recibe venta/editar: como el alta pero sin el plan de pago (los cobros no se tocan, se corrigen en Pagos). */
+export type VentaEditar = Omit<VentaGuardar, "pagos" | "credito"> & { id: number };
+
 /* ---------- configuración del negocio (solo con configuracion.editar) ---------- */
 
 export interface CuentaBancaria {
@@ -650,6 +653,8 @@ export interface Respuestas {
   venta: { venta: Venta };
   "venta/nueva": OpcionesVenta;
   "venta/guardar": { id: number; numero: number };
+  "venta/editar": { id: number; numero: number };
+  "venta/eliminar": { ok: true };
   "venta/cobro": { ok: true };
   "venta/anular-cobro": { ok: true };
   "venta/estado": { ok: true };
@@ -694,6 +699,8 @@ export interface Pedidos {
   "usuario/guardar": UsuarioGuardar;
   "usuario/eliminar": { id: number };
   "venta/guardar": VentaGuardar;
+  "venta/editar": VentaEditar;
+  "venta/eliminar": { id: number; motivo: string };
   "venta/cobro": PagoGuardar & { venta_id: number };
   "venta/anular-cobro": { cobro_id: number; motivo: string };
   "venta/estado": { id: number; estado?: EstadoVenta; motivo?: string; fecha_entrega?: string; entregada?: boolean };

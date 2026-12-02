@@ -23,7 +23,7 @@ function clientes_agenda() {
       FROM clientes c JOIN personas pe ON pe.id = c.persona_id
       LEFT JOIN (SELECT v.cliente_id, COUNT(*) AS compras, SUM(v.total) AS comprado, SUM(" . PAGADO_SQL . ") AS pagado,
           SUM(" . FINANCIADO_SQL . ") AS financiado, MAX(v.vendido_en) AS ultima_compra
-        FROM ventas v WHERE v.estado <> 'cancelada' GROUP BY v.cliente_id) v ON v.cliente_id = c.id
+        FROM ventas v WHERE v.estado NOT IN ('cancelada', 'eliminada') GROUP BY v.cliente_id) v ON v.cliente_id = c.id
       ORDER BY v.ultima_compra IS NULL, v.ultima_compra DESC, nombre")->fetchAll(),
     // La pantalla muestra los vencidos y los de los próximos 7 días
     'recordatorios' => consulta("SELECT n.id, n.cliente_id, TRIM(CONCAT_WS(' ', pe.nombre, pe.apellido)) AS cliente,

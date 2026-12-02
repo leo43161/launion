@@ -2,7 +2,7 @@
 // Una venta: /admin/ventas/ver/?id=<id>. Ficha (cliente y muebles), pagos (cobros, registrar y anular) e historial.
 // Acciones: nueva fecha de entrega, pausa, entregada y cancelar (cancelar y anular cobros: solo con ventas.anular).
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { api, media } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
@@ -20,10 +20,11 @@ export default function Pagina() {
 }
 
 type Pestana = "ficha" | "pagos" | "historial";
-type Ventana = null | "cobrar" | "fecha" | "pausa" | "cancelar" | { anular: Cobro };
+type Ventana = null | "cobrar" | "fecha" | "pausa" | "cancelar" | "eliminar" | { anular: Cobro };
 
 function VerVenta() {
   const id = useSearchParams().get("id") ?? "";
+  const router = useRouter();
   const { puede } = useSesion();
   const avisar = useAviso();
   const [v, setV] = useState<Venta | null>(null);
@@ -40,7 +41,8 @@ function VerVenta() {
 
   const s = situacion(v);
   const debe = saldo(v);
-  const abierta = v.estado !== "cancelada";
+  const eliminada = v.estado === "eliminada";
+  const abierta = v.estado !== "cancelada" && !eliminada;
   const pagada = debe <= 0 && Number(v.financiado) <= 0; // con crédito de la casa no está "pagada": la deuda la siguen ellos
   const textoSaldo = debe > 0 ? ars(debe) : pagada ? "Pagada" : "En cuotas";
   const cobrados = v.cobros.filter((c) => !c.anulado_en && c.medio_tipo !== "credito_casa").length;
@@ -77,6 +79,7 @@ function VerVenta() {
         </div>
         {v.estado === "pausa" && <div className="alert warn"><Icono n="pause" /><div><b>Venta en pausa.</b> {v.motivo_estado}</div></div>}
         {v.estado === "cancelada" && <div className="alert bad"><Icono n="ban" /><div><b>Venta cancelada el {fecha(v.cancelado_en)}.</b> {v.motivo_estado}</div></div>}
+        {eliminada && <div className="alert bad"><Icono n="trash" /><div><b>Venta eliminada el {fecha(v.cancelado_en)}.</b> {v.motivo_estado} · Queda solo como registro: no aparece en las listas ni en los reportes.</div></div>}
         <div className="o-meta">
           <div><span>Cliente</span><b><Link href={`/admin/clientes/ver/?id=${v.cliente_id}`} style={{ color: "inherit" }}>{v.cliente.nombre} {v.cliente.apellido}</Link></b>
             {tel && <a className="small" style={{ color: "var(--gold-ink)", fontWeight: 600 }} href={`https://wa.me/${tel}?text=${encodeURIComponent(`Hola ${v.cliente.nombre}, te escribimos de La Unión por tu compra ${numeroVenta(v.numero)}.`)}`} target="_blank" rel="noopener">{telefonoLindo(tel)}</a>}</div>
@@ -85,13 +88,15 @@ function VerVenta() {
           <div><span>Vendedor</span><b>{v.vendedor}</b><span className="small muted">Venta del {fecha(v.vendido_en)}</span></div>
           <div><span>Saldo</span><b className="tnum" style={pagada && abierta ? { color: "var(--ok)" } : undefined}>{abierta ? textoSaldo : "—"}</b><span className="small muted">de {ars(v.total)}</span></div>
         </div>
-        {abierta && (
+        {!eliminada && (
           <div className="row">
-            {accion("calendar", "Cambiar fecha de entrega", () => setVentana("fecha"))}
-            {v.entregado_en ? accion("undo", "No está entregada", () => estado({ entregada: false }, "Se quitó la marca de entregada"))
-              : accion("truck", "Marcar como entregada", () => estado({ entregada: true }, "Venta entregada"))}
-            {v.estado === "pausa" ? accion("play", "Reanudar", () => estado({ estado: "activa" }, "Venta reanudada")) : accion("pause", "Poner en pausa", () => setVentana("pausa"))}
-            {puede("ventas.anular") && <button type="button" className="btn btn-sm btn-danger" onClick={() => setVentana("cancelar")}><Icono n="ban" />Cancelar la venta</button>}
+            {abierta && accion("calendar", "Cambiar fecha de entrega", () => setVentana("fecha"))}
+            {abierta && (v.entregado_en ? accion("undo", "No está entregada", () => estado({ entregada: false }, "Se quitó la marca de entregada"))
+              : accion("truck", "Marcar como entregada", () => estado({ entregada: true }, "Venta entregada")))}
+            {abierta && (v.estado === "pausa" ? accion("play", "Reanudar", () => estado({ estado: "activa" }, "Venta reanudada")) : accion("pause", "Poner en pausa", () => setVentana("pausa")))}
+            {abierta && puede("ventas.anular") && <Link className="btn btn-sm" href={`/admin/ventas/nueva/?editar=${v.id}`}><Icono n="edit" />Editar la venta</Link>}
+            {abierta && puede("ventas.anular") && <button type="button" className="btn btn-sm btn-danger" onClick={() => setVentana("cancelar")}><Icono n="ban" />Cancelar la venta</button>}
+            {puede("ventas.anular") && <button type="button" className="btn btn-sm btn-danger" onClick={() => setVentana("eliminar")}><Icono n="trash" />Eliminar la venta</button>}
           </div>
         )}
       </div>
@@ -144,6 +149,12 @@ function VerVenta() {
         alGuardar={(m) => estado({ estado: "pausa", motivo: m }, "Venta en pausa")} />}
       {ventana === "cancelar" && <Motivo titulo={`Cancelar ${numeroVenta(v.numero)}`} etiqueta="Motivo" obligatorio boton="Cancelar la venta" ayuda="Los cobros ya registrados quedan como están. Si hay que devolver plata, anulá el cobro."
         alCerrar={() => setVentana(null)} alGuardar={(m) => estado({ estado: "cancelada", motivo: m }, "Venta cancelada")} />}
+      {ventana === "eliminar" && <Motivo titulo={`Eliminar ${numeroVenta(v.numero)}`} etiqueta="Motivo" obligatorio boton="Eliminar la venta"
+        ayuda="La venta se oculta de las listas y los reportes, pero queda como registro: sus cobros quedan anulados con este motivo. El efectivo no se maneja desde el sistema."
+        alCerrar={() => setVentana(null)} alGuardar={async (m) => {
+          try { await api("venta/eliminar", { body: { id: v.id, motivo: m } }); avisar("Venta eliminada"); router.push("/admin/ventas/"); }
+          catch (e) { avisar((e as Error).message, { tono: "bad", ms: 6000 }); }
+        }} />}
       {ventana && typeof ventana === "object" && <Motivo titulo={`Anular cobro de ${ars(ventana.anular.monto)}`} etiqueta="Motivo" obligatorio boton="Anular el cobro" ayuda="El cobro no se borra: queda tachado, con el motivo, y el saldo vuelve a subir. Si era en efectivo deja de sumar en la caja; si esa caja ya cerró, lo que le devuelvas al cliente cargalo como egreso."
         alCerrar={() => setVentana(null)} alGuardar={async (m) => {
           try { await api("venta/anular-cobro", { body: { cobro_id: ventana.anular.id, motivo: m } }); setVentana(null); avisar("Cobro anulado"); cargar(); }
