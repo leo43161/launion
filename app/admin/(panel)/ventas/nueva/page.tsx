@@ -155,7 +155,9 @@ export default function NuevaVenta() {
   const { usuario, puede } = useSesion();
   const avisar = useAviso();
   const router = useRouter();
-  const [editarId] = useState(() => (typeof window === "undefined" ? 0 : Number(new URLSearchParams(window.location.search).get("editar")) || 0));
+  // El id se lee en el efecto (location.search), no en el render: al llegar por un Link (Editar la venta), en el primer render
+  // el query todavía no está en window.location y daría 0 ("como una venta nueva"). Igual que los parámetros cliente/presupuesto.
+  const [editarId, setEditarId] = useState(0);
   const edicion = editarId > 0;
   const [op, setOp] = useState<OpcionesVenta | null>(null);
   const [f, setF] = useState<Form | null>(null);
@@ -170,10 +172,12 @@ export default function NuevaVenta() {
   const agregar = (id: number) => desdePresupuesto(id).then((item) => setMueble({ i: null, item }), (e: Error) => avisar(e.message, { tono: "bad", ms: 6000 }));
 
   useEffect(() => {
+    const id = Number(new URLSearchParams(location.search).get("editar")) || 0;
+    setEditarId(id);
     api("venta/nueva").then((r) => {
       setOp(r);
-      if (edicion) { // editar una venta ya creada: se carga tal cual, sin borrador
-        api("venta", { query: { id: String(editarId) } }).then(({ venta }) => setF(deVenta(venta, r)), (e: Error) => setError(e.message));
+      if (id) { // editar una venta ya creada: se carga tal cual, sin borrador
+        api("venta", { query: { id: String(id) } }).then(({ venta }) => setF(deVenta(venta, r)), (e: Error) => setError(e.message));
         return;
       }
       let borrador: Form | null = null;

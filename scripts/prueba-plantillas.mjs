@@ -31,8 +31,9 @@ assert.equal(armarMensaje("{nombre}: {caracteristicas}", { nombre: "Cómoda", ca
 
 // Un bloque (entre líneas en blanco) al que se le sacaron todos los renglones con variables se saca entero, con su título y su
 // línea en blanco; el que tiene alguno lleno queda, y el que no tiene variables también
+// CARACTERÍSTICAS sin nada se saca; la tarjeta sin precio NO: queda en blanco para escribir el precio a mano
 assert.equal(armarMensaje("✨ {NOMBRE}\n\n⚙️ CARACTERÍSTICAS\n✔️ {caracteristicas}\n\n💳 TARJETA\n💳 3 cuotas: {precio +19% /3}\n\nGracias",
-  { nombre: "Cómoda", caracteristicas: [], precio: null }), "✨ CÓMODA\n\nGracias");
+  { nombre: "Cómoda", caracteristicas: [], precio: null }), "✨ CÓMODA\n\n💳 TARJETA\n💳 3 cuotas: \n\nGracias");
 assert.equal(armarMensaje("📏 MEDIDAS\n▪️ Frente: {ancho}\n▪️ Alto: {alto}", { alto: "80 cm" }), "📏 MEDIDAS\n▪️ Alto: 80 cm");
 assert.equal(armarMensaje("Código: {codigo}\n\nHola\n\n\nChau {nombre}", { nombre: "Ana" }), "Hola\n\n\nChau Ana"); // sin el blanco del bloque sacado
 assert.equal(armarMensaje("\nHola {nombre}\n", { nombre: "Ana" }), "\nHola Ana\n"); // los blancos del principio y del final quedan
@@ -59,8 +60,11 @@ assert.equal(armarMensaje("{saldo /3}", { saldo: "$ 400.000" }), "$ 133.334");
 assert.equal(armarMensaje("Cuotas: {precio +25% /6}", { precio: null }), "Cuotas: ");
 assert.equal(armarMensaje("💰 PRECIO {precio}\n\n➡️ 6 semanas de {precio +25% /6}\n➡️ 10 semanas de {precio +40% /10}", { precio: null }),
   "💰 PRECIO \n\n➡️ 6 semanas de \n➡️ 10 semanas de ");
-// Pero si queda algo (otro bloque con datos), el bloque de cuotas sin precio sí se saca, como antes
-assert.equal(armarMensaje("✨ {NOMBRE}\n\n💳 3 cuotas: {precio +19% /3}", { nombre: "Cómoda", precio: null }), "✨ CÓMODA");
+// Aunque quede otro bloque con datos, el renglón/bloque con {precio} del mueble sin precio queda en blanco (para escribirlo a mano)
+assert.equal(armarMensaje("✨ {NOMBRE}\n\n💳 3 cuotas: {precio +19% /3}", { nombre: "Cómoda", precio: null }), "✨ CÓMODA\n\n💳 3 cuotas: ");
+// Pero {saldo}/{total} vacíos sí sacan el renglón (vacío = nada que cobrar), y un precio "desde"/"rango" también saca las cuotas
+assert.equal(armarMensaje("✨ {NOMBRE}\n\nTe queda por pagar {saldo}", { nombre: "Cómoda", saldo: null }), "✨ CÓMODA");
+assert.equal(armarMensaje("✨ {NOMBRE}\n\n💳 3 cuotas: {precio +19% /3}", { nombre: "Cómoda", precio: "Desde $ 500.000" }), "✨ CÓMODA");
 assert.equal(armarMensaje("{codigo 50%} {precio +x}", { codigo: "05-147", precio: "$ 1" }), "05-147 {precio +x}"); // sin cuentas o mal escritas
 
 // Dónde sale cada plantilla: donde se completan todas sus variables

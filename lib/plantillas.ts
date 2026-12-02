@@ -42,6 +42,9 @@ export type Valores = Partial<Record<Clave, string | readonly string[] | null>>;
 
 const CLAVES = new Set<string>(VARIABLES.map((v) => v.clave));
 const PLATA = new Set(["precio", "precio_local", "total", "saldo"]); // las que aceptan cuentas
+// El precio del mueble: si el modelo/presupuesto no lo tiene, el renglón se deja en blanco para escribirlo a mano en vez de
+// sacarlo (así los planes de pago no desaparecen). total y saldo no: vacío = nada que cobrar, y ese renglón sí se saca.
+const PRECIO = new Set(["precio", "precio_local"]);
 export const EJEMPLO: Valores = Object.fromEntries(VARIABLES.map((v) => [v.clave, v.ejemplo]));
 
 // {clave} o {clave +25% /6}: la clave (en minúsculas o en mayúsculas) y las cuentas
@@ -76,8 +79,11 @@ export function sirve(texto: string, donde: Donde): boolean {
 
 /** Completa las variables. Si todas las de un renglón quedan vacías (o sus cuentas no se pueden hacer), se saca el renglón
  *  ("Medidas: {medidas}" sin medidas). Y si en un bloque (los renglones entre líneas en blanco) se sacaron todos los que tenían
- *  variables, se saca el bloque entero: así no queda el título solo ("⚙️ CARACTERÍSTICAS" sin características, los planes de
- *  pago sin precio). Lo que está entre llaves y no es una variable queda como está. */
+ *  variables, se saca el bloque entero: así no queda el título solo ("⚙️ CARACTERÍSTICAS" sin características).
+ *  Excepción: un renglón con {precio}/{precio_local} del mueble sin cargar se deja en blanco (no se saca), para escribir el
+ *  precio a mano; así los planes de pago no desaparecen en un modelo sin precio. Un precio "desde"/"rango" sí saca las cuotas
+ *  (no se calculan sobre el mínimo), y {total}/{saldo} vacíos también (vacío = nada que cobrar).
+ *  Lo que está entre llaves y no es una variable queda como está. */
 export function armarMensaje(texto: string, valores: Valores): string {
   const v = valores as Record<string, string | readonly string[] | null | undefined>;
   /** Lo que va en lugar de una variable: el valor, con las cuentas hechas y en mayúsculas si va {ASÍ}. */
@@ -98,14 +104,17 @@ export function armarMensaje(texto: string, valores: Valores): string {
     const items = lista ? (v[lista] as readonly string[]).filter((s) => s.trim()) : [];
     const sale = (items.length ? items : [""]).flatMap((item) => {
       let alguna = false; // si alguna variable del renglón quedó con algo
+      let precioVacio = false; // un {precio}/{precio_local} del mueble sin cargar: el renglón se deja en blanco
       const r = renglon.replace(VARIABLE, (todo, clave: string, cuentas: string) => {
         const k = clave.toLowerCase();
         if (!CLAVES.has(k)) return todo;
-        const s = valor(clave, cuentas, k === lista ? item : v[k]);
+        const crudo = k === lista ? item : v[k];
+        const s = valor(clave, cuentas, crudo);
         if (s) alguna = true;
+        if (PRECIO.has(k) && !String(crudo ?? "").trim()) precioVacio = true; // vacío del todo (no un "desde"/"rango", que sí se saca)
         return s;
       });
-      return alguna ? [r] : [];
+      return alguna || precioVacio ? [r] : [];
     });
     return { sale, variables: true };
   };
