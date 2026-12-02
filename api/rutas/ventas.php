@@ -392,6 +392,16 @@ function cliente_guardar($cliente_id, $d) {
   $persona_id = $cliente_id ? consulta('SELECT persona_id FROM clientes WHERE id = ?', [$cliente_id])->fetchColumn() : $con_dni;
   if ($cliente_id && !$persona_id) fallar('No existe ese cliente. Puede que lo hayan borrado: buscalo de nuevo.', 404);
   if ($con_dni && $con_dni != $persona_id) fallar('Ese DNI ya es de otro cliente. Buscalo por el DNI.', 409);
+  // Alta o "Es otro cliente" (sin cliente elegido) con un DNI que ya es de un cliente de la agenda: NO se adopta en silencio.
+  // Si no, al editar una venta y poner "otro cliente" con un DNI que ya existe, acá se le pisarían el nombre, los teléfonos y la
+  // dirección a esa persona en TODAS sus ventas (era un cliente, queda otro). Hay que buscarlo y elegirlo: así viene con su
+  // cliente_id y el cambio es a propósito; o usar otro DNI si de verdad es otra persona. Una persona sin cliente (p. ej. un
+  // empleado que compra) sí se reutiliza: recién ahí se le crea el cliente.
+  if (!$cliente_id && $con_dni) {
+    // nombre y apellido como columnas (no CONCAT): así el driver los devuelve bien y los acentos no se rompen en el aviso
+    $otro = consulta('SELECT p.nombre, p.apellido FROM clientes c JOIN personas p ON p.id = c.persona_id WHERE c.persona_id = ? LIMIT 1', [$con_dni])->fetch();
+    if ($otro) fallar('El DNI ' . $persona['dni'] . ' ya es de ' . trim($otro['nombre'] . ' ' . $otro['apellido']) . '. Buscalo por nombre o DNI y elegilo de la lista (no lo cargues de nuevo), o usá otro DNI si es otra persona.', 409);
+  }
   if ($persona_id) {
     consulta('UPDATE personas SET nombre = ?, apellido = ?, dni = ?, fecha_nacimiento = ?, estado_civil = ? WHERE id = ?', array_merge(array_values($persona), [$persona_id]));
   } else {
