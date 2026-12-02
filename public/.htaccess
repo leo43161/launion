@@ -12,6 +12,14 @@ RewriteCond %{HTTPS} off
 RewriteCond %{HTTP:X-Forwarded-Proto} !https
 RewriteRule ^ https://launionmuebles.com.ar%{REQUEST_URI} [R=301,L]
 
+# Caché: el HTML (las páginas) se revalida siempre, así después de un deploy el navegador baja la versión nueva en vez de usar
+# el bundle viejo. Los chunks de /_next/static/ llevan hash en el nombre: si cambian, cambia el nombre y se bajan solos.
+<IfModule mod_headers.c>
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
 # Precios del local de la web anterior (/administracion): no se abren desde la web.
 RewriteRule ^data/privado(/|$) - [F]
 
