@@ -3,11 +3,11 @@
 // Acciones: nueva fecha de entrega, pausa, entregada y cancelar (cancelar y anular cobros: solo con ventas.anular).
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Fragment, Suspense, useEffect, useState } from "react";
 import { api, media } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
-import { ars, fecha, fechaHora, parsePesos, pesos, telefonoLindo, numeroVenta } from "@/lib/formato";
-import { CONCEPTO, cuandoEntrega, detalleCobro, direccionTexto, saldo, situacion } from "@/lib/ventas";
+import { ars, dec, fecha, fechaHora, parsePesos, pesos, telefonoLindo, numeroVenta } from "@/lib/formato";
+import { CONCEPTO, cuandoEntrega, detalleCobro, direccionTexto, entregaDonde, saldo, situacion } from "@/lib/ventas";
 import type { Cobro, OpcionesVenta, Venta } from "@/lib/tipos";
 import { DatosCliente, fila } from "@/components/DatosCliente";
 import { Icono, type NombreIcono } from "@/components/Icono";
@@ -112,7 +112,7 @@ function VerVenta() {
       {pestana === "pagos" && (
         <div className="stack">
           <div className="money-sum">
-            <div className="kpi"><span>Total</span><b className="tnum">{ars(v.total)}</b><small>{Number(v.descuento) > 0 ? `Con ${ars(v.descuento)} de descuento` : " "}</small></div>
+            <div className="kpi"><span>Total</span><b className="tnum">{ars(v.total)}</b><small>{Number(v.subtotal) - Number(v.total) > 0 ? `Con ${ars(Number(v.subtotal) - Number(v.total))} de descuento` : " "}</small></div>
             <div className="kpi"><span>Cobrado</span><b className="tnum">{ars(Number(v.pagado) - Number(v.financiado))}</b><small>{cobrados} {cobrados === 1 ? "cobro" : "cobros"}</small></div>
             <div className="kpi"><span>En cuotas</span><b className="tnum">{ars(v.financiado)}</b><small>Crédito de la casa</small></div>
             <div className={`kpi ${pagada ? "ok" : ""}`}><span>Saldo</span><b className="tnum">{textoSaldo}</b><small> </small></div>
@@ -169,7 +169,7 @@ function Ficha({ v, verFoto }: { v: Venta; verFoto: (url: string) => void }) {
   return (
     <div className="stack">
       <DatosCliente c={v.cliente}>
-        {fila("Entrega en", v.tipo_entrega === "retiro" ? "Retira en el showroom" : v.direccion_entrega && direccionTexto(v.direccion_entrega))}
+        {fila("Entrega en", v.tipo_entrega === "retiro" ? "Retira en el showroom" : v.direccion_entrega && `${entregaDonde(v.direccion_entrega)}: ${direccionTexto(v.direccion_entrega)}`)}
       </DatosCliente>
       {v.items.map((x) => (
         <section key={x.id} className="card"><div className="item-card">
@@ -188,8 +188,12 @@ function Ficha({ v, verFoto }: { v: Venta; verFoto: (url: string) => void }) {
       ))}
       <section className="card card-pad"><dl className="specs">
         {fila("Subtotal", ars(v.subtotal))}
+        {Number(v.descuento_pct) > 0 && fila(`Descuento ${dec(v.descuento_pct)} %`, `− ${ars(Math.round(Number(v.subtotal) * Number(v.descuento_pct)) / 100)}`)}
         {Number(v.descuento) > 0 && fila("Descuento", `− ${ars(v.descuento)}`)}
         {fila("Total", <b>{ars(v.total)}</b>)}
+        {v.cobros.filter((c) => !c.anulado_en && (c.medio_tipo === "tarjeta_credito" || c.medio_tipo === "tarjeta_debito") && (Number(c.recargo_monto) > 0 || (c.cuotas ?? 0) > 1)).map((c) => (
+          <Fragment key={c.id}>{fila(`En cuotas (${c.medio})`, `${detalleCobro(c)} · total ${ars(c.total_cobrado)}`)}</Fragment>
+        ))}
         {fila("Notas de la venta", v.notas)}
       </dl></section>
     </div>

@@ -81,8 +81,10 @@ export default function Presupuestos() {
                     <span className="cell-sub">{p.grupo || "Sin grupo"}{p.producto && ` · Modelo: ${p.producto}`}</span>
                   </td>
                   <td data-label="Costo" className="num">{ars(p.costo)}</td>
-                  <td data-label={`Precio (× ${String(Number(p.multiplicador)).replace(".", ",")})`} className="num">{ars(precioPresupuesto(p.costo, p.multiplicador))}</td>
-                  <td data-label="Precio final" className="num"><b>{p.precio_final ? ars(p.precio_final) : <span className="muted">—</span>}</b></td>
+                  <td data-label="Precio (contado · lista)" className="num">{ars(precioPresupuesto(p.costo, p.multiplicador))}
+                    <span className="cell-sub">lista {ars(precioPresupuesto(p.costo, p.multiplicador_lista))}</span></td>
+                  <td data-label="Precio final" className="num"><b>{p.precio_final ? ars(p.precio_final) : <span className="muted">—</span>}</b>
+                    <span className="cell-sub">lista {p.precio_final_lista ? ars(p.precio_final_lista) : "—"}</span></td>
                   <td data-label="Modificado"><span className="small muted">{fechaHora(p.actualizado_en)}</span></td>
                   <td className="right" onClick={(e) => e.stopPropagation()}><BotonMensaje solo donde="presupuesto" valores={() => valoresPresupuesto(p)} /></td>
                 </tr>

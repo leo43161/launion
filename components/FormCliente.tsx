@@ -8,7 +8,8 @@ import type { Cliente, EstadoCivil, OpcionesVenta, VentaGuardar } from "@/lib/ti
 import { Icono } from "./Icono";
 import { Telefono } from "./Telefono";
 
-export interface Dir { calle: string; numero: string; piso: string; departamento: string; barrio: string; localidad_id: string }
+// localidad_id === "otros": la localidad no está en la lista y se agrega con localidad_nueva + provincia_nueva.
+export interface Dir { calle: string; numero: string; piso: string; departamento: string; barrio: string; localidad_id: string; localidad_nueva: string; provincia_nueva: string }
 export interface Tel { k: string; numero: string; es_whatsapp: boolean } // numero: "381 319-6842" (components/Telefono)
 export interface ClienteForm {
   nombre: string; apellido: string; dni: string; estado_civil: EstadoCivil | ""; fecha_nacimiento: string; email: string; margen_credito: string;
@@ -19,9 +20,11 @@ export interface ClienteForm {
 }
 
 export const clave = () => String(Math.random());
-export const dirVacia = (localidad = ""): Dir => ({ calle: "", numero: "", piso: "", departamento: "", barrio: "", localidad_id: localidad });
-const aDir = (d: Cliente["direccion"]): Dir => (d ? { calle: d.calle, numero: d.numero ?? "", piso: d.piso ?? "", departamento: d.departamento ?? "", barrio: d.barrio ?? "", localidad_id: String(d.localidad_id) } : dirVacia());
-const dirPedido = (d: Dir) => ({ ...d, localidad_id: Number(d.localidad_id) || null });
+export const dirVacia = (localidad = ""): Dir => ({ calle: "", numero: "", piso: "", departamento: "", barrio: "", localidad_id: localidad, localidad_nueva: "", provincia_nueva: "" });
+const aDir = (d: Cliente["direccion"]): Dir => (d ? { calle: d.calle, numero: d.numero ?? "", piso: d.piso ?? "", departamento: d.departamento ?? "", barrio: d.barrio ?? "", localidad_id: String(d.localidad_id), localidad_nueva: "", provincia_nueva: "" } : dirVacia());
+const dirPedido = (d: Dir) => ({ ...d, localidad_id: d.localidad_id === "otros" ? null : Number(d.localidad_id) || null, localidad_nueva: d.localidad_id === "otros" ? d.localidad_nueva.trim() : "", provincia_nueva: d.localidad_id === "otros" ? d.provincia_nueva : "" });
+// La localidad falta si no está elegida, o si es "Otros" sin un nombre escrito.
+const sinLocalidad = (x: Dir) => !x.localidad_id || (x.localidad_id === "otros" && !x.localidad_nueva.trim());
 
 /** Cliente nuevo: vive en San Miguel de Tucumán hasta que digan otra cosa. */
 export function clienteVacio(op: OpcionesVenta): ClienteForm {
@@ -54,7 +57,7 @@ export function faltanCliente(d: ClienteForm, estricto = false): string[] {
   if (!tels.length || tels.some((t) => !/^549\d{10}$/.test(normTelefono(t.numero)))) e.push("los teléfonos (con código de área, sin 0 ni 15)");
   if (d.email.trim() && !/^\S+@\S+\.\S+$/.test(d.email.trim())) e.push("el email");
   if (!d.direccion.calle.trim()) e.push("la calle");
-  if (!d.direccion.localidad_id) e.push("la localidad");
+  if (sinLocalidad(d.direccion)) e.push("la localidad");
   return e;
 }
 
@@ -68,8 +71,8 @@ export function faltanComercio(d: ClienteForm, estricto = false): string[] {
   if (estricto) {
     if (!x.calle.trim()) e.push("la calle del domicilio comercial");
     if (!x.barrio.trim()) e.push("el barrio del comercio");
-    if (!x.localidad_id) e.push("la localidad del comercio");
-  } else if ((x.numero.trim() || x.barrio.trim() || x.localidad_id) && (!x.calle.trim() || !x.localidad_id)) {
+    if (sinLocalidad(x)) e.push("la localidad del comercio");
+  } else if ((x.numero.trim() || x.barrio.trim() || x.localidad_id) && (!x.calle.trim() || sinLocalidad(x))) {
     e.push("la calle y la localidad del domicilio comercial (o dejalo vacío)");
   }
   return e;
@@ -155,6 +158,7 @@ function CamposDireccion({ titulo, d, op, piso = false, obligatorias = [], cambi
   const req = (k: keyof Dir) => (obligatorias.includes(k) ? " *" : "");
   const loc = op.localidades.find((l) => String(l.id) === d.localidad_id);
   const provincias = [...new Set(op.localidades.map((l) => l.provincia))];
+  const provinciaDefault = op.localidades.find((l) => l.nombre === "San Miguel de Tucumán")?.provincia ?? provincias[0] ?? "Tucumán";
   return (
     <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
       <legend className="label" style={{ marginBottom: 6 }}>{titulo}</legend>
@@ -167,11 +171,22 @@ function CamposDireccion({ titulo, d, op, piso = false, obligatorias = [], cambi
         </> : <span />}
         <label className="field" style={{ gridColumn: "span 2" }}><span>Barrio{req("barrio")}</span><input className="input" autoComplete="off" {...campo("barrio")} /></label>
         <label className="field" style={{ gridColumn: "span 2" }}><span>Localidad{req("localidad_id")}</span>
-          <select className="select" {...campo("localidad_id")}>
+          <select className="select" value={d.localidad_id}
+            onChange={(e) => cambiar({ ...d, localidad_id: e.target.value, provincia_nueva: e.target.value === "otros" && !d.provincia_nueva ? provinciaDefault : d.provincia_nueva })}>
             <option value="">Elegí la localidad</option>
             {provincias.map((p) => <optgroup key={p} label={p}>{op.localidades.filter((l) => l.provincia === p).map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}</optgroup>)}
+            <option value="otros">Otros (agregar una localidad)…</option>
           </select>
           {loc && <small>{loc.provincia}{loc.codigo_area && ` · código de área ${loc.codigo_area}`}</small>}</label>
+        {d.localidad_id === "otros" && <>
+          <label className="field" style={{ gridColumn: "span 2" }}><span>Nombre de la localidad *</span>
+            <input className="input" autoComplete="off" placeholder="Ej: Famaillá" value={d.localidad_nueva} onChange={(e) => cambiar({ ...d, localidad_nueva: e.target.value })} /></label>
+          <label className="field" style={{ gridColumn: "span 2" }}><span>Provincia *</span>
+            <select className="select" value={d.provincia_nueva} onChange={(e) => cambiar({ ...d, provincia_nueva: e.target.value })}>
+              {provincias.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+            <small>Se agrega a la lista para las próximas ventas.</small></label>
+        </>}
       </div>
     </fieldset>
   );

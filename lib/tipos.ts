@@ -157,7 +157,7 @@ export interface Plantilla {
 /* ---------- presupuestos de fabricación ---------- */
 // Total de un insumo = cantidad × costo unitario. Costo = suma (lo calcula la API). Precio = costo × multiplicador.
 
-/** Fila de la lista (presupuestos_listar). */
+/** Fila de la lista (presupuestos_listar). multiplicador/precio_final son los de contado; *_lista, los de lista. */
 export interface PresupuestoFila {
   id: number;
   nombre: string;
@@ -167,8 +167,15 @@ export interface PresupuestoFila {
   url_foto: string | null;
   foto: string | null; // url_foto o, si no tiene, la primera del modelo vinculado
   multiplicador: Monto;
+  multiplicador_lista: Monto;
   precio_final: Monto | null; // null = el calculado
+  precio_final_lista: Monto | null;
   costo: Monto;
+  ancho_cm: number | null; // medidas y características propias del mueble (para el mensaje de WhatsApp)
+  alto_cm: number | null;
+  profundidad_cm: number | null;
+  texto_medidas: string | null;
+  caracteristicas: string[];
   actualizado_en: string;
 }
 
@@ -196,9 +203,16 @@ export interface Presupuesto {
   producto_id: number | null;
   url_foto: string | null;
   notas: string | null;
-  multiplicador: Monto;
-  precio_final: Monto | null;
+  multiplicador: Monto; // contado
+  multiplicador_lista: Monto;
+  precio_final: Monto | null; // contado
+  precio_final_lista: Monto | null;
   costo: Monto;
+  ancho_cm: number | null; // medidas y características propias del mueble (para el mensaje de WhatsApp)
+  alto_cm: number | null;
+  profundidad_cm: number | null;
+  texto_medidas: string | null;
+  caracteristicas: string[];
   foto: string | null; // url_foto o, si no tiene, la primera del modelo vinculado
   codigo: string | null; // el código del modelo vinculado
   creado_en: string;
@@ -216,8 +230,15 @@ export interface PresupuestoGuardar {
   producto_id: number | null;
   url_foto: string;
   notas: string;
-  multiplicador: number;
-  precio_final: number | null;
+  multiplicador: number; // contado
+  multiplicador_lista: number;
+  precio_final: number | null; // contado
+  precio_final_lista: number | null;
+  ancho_cm: number | null;
+  alto_cm: number | null;
+  profundidad_cm: number | null;
+  texto_medidas: string;
+  caracteristicas: string[];
   cortes: { pieza: string; ancho_cm: number | null; alto_cm: number | null; cantidad: number | null; material: string }[];
   insumos: { insumo: string; cantidad: number | null; costo_unitario: number | null; porcentaje: number | null }[];
 }
@@ -293,6 +314,7 @@ export interface VentaFila {
 
 export interface Direccion {
   id: number;
+  tipo: "particular" | "comercial" | "entrega" | "otro"; // la del hogar es 'particular'; la del negocio, 'comercial'
   calle: string;
   numero: string | null;
   piso: string | null;
@@ -413,6 +435,7 @@ export interface VentaItem {
   descripcion: string | null;
   cantidad: number;
   precio_unitario: Monto;
+  precio_lista: Bit; // 1 = se vendió al precio de lista; 0 = al de contado
   notas_taller: string | null;
   url_foto: string | null; // la del presupuesto o la del catálogo
   adjuntos: string[]; // fotos o croquis del cliente
@@ -435,8 +458,11 @@ export interface Cobro {
   motivo_anulacion: string | null;
   medio: string;
   medio_tipo: TipoMedio;
+  medio_pago_id: number;
   cuenta: string | null;
+  cuenta_bancaria_id: number | null;
   posnet: string | null;
+  posnet_plan_id: number | null;
   cobrado_por: string;
 }
 
@@ -455,7 +481,8 @@ export interface Venta {
   estado: EstadoVenta;
   motivo_estado: string | null;
   subtotal: Monto;
-  descuento: Monto;
+  descuento_pct: Monto; // descuento porcentual sobre el subtotal
+  descuento: Monto; // descuento de monto fijo
   total: Monto;
   pagado: Monto;
   financiado: Monto;
@@ -481,7 +508,7 @@ export interface OpcionesVenta {
   caja_abierta: boolean; // el efectivo entra a la caja abierta; si no hay, a la próxima que se abra
 }
 
-export interface DireccionGuardar { calle: string; numero: string; piso: string; departamento: string; barrio: string; localidad_id: number | null }
+export interface DireccionGuardar { calle: string; numero: string; piso: string; departamento: string; barrio: string; localidad_id: number | null; localidad_nueva?: string; provincia_nueva?: string }
 /** Un pago: anticipo al vender o cobro después. Con transferencia, la cuenta; con tarjeta, el plan del posnet (da el recargo). */
 export interface PagoGuardar { medio_pago_id: number; monto: number | null; cuenta_bancaria_id: number | null; posnet_plan_id: number | null; referencia: string }
 
@@ -502,17 +529,20 @@ export interface VentaGuardar {
     tipo: "casa" | "negocio";
     comercio: { nombre_comercio: string; rubro: string; direccion: DireccionGuardar } | null;
   };
-  items: { producto_id: number | null; presupuesto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: number | null; precio_unitario: number | null; notas_taller: string; adjuntos: string[] }[];
+  items: { producto_id: number | null; presupuesto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: number | null; precio_unitario: number | null; precio_lista: Bit; notas_taller: string; adjuntos: string[] }[];
   fecha_entrega: string;
   tipo_entrega: TipoEntrega;
-  descuento: number | null;
+  entrega_a: "particular" | "comercial"; // con envío, a qué dirección va: la del hogar o la del comercio
+  descuento_pct: number | null; // descuento porcentual sobre el subtotal
+  descuento: number | null; // descuento de monto fijo
   notas: string;
   pagos: PagoGuardar[];
-  credito: { cuotas: number | null; monto_cuota: number | null; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string } | null;
+  credito: { cuotas: number | null; monto_cuota: number | null; recargo_pct: number; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string } | null;
 }
 
 /** Lo que recibe venta/editar: como el alta pero sin el plan de pago (los cobros no se tocan, se corrigen en Pagos). */
-export type VentaEditar = Omit<VentaGuardar, "pagos" | "credito"> & { id: number };
+// Al editar también se corrigen los anticipos (pagos) y la financiación (credito): como el alta, más el id.
+export type VentaEditar = VentaGuardar & { id: number };
 
 /* ---------- configuración del negocio (solo con configuracion.editar) ---------- */
 

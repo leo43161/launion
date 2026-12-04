@@ -87,6 +87,9 @@
     -webkit-font-smoothing: antialiased; overflow-x: hidden; transition: background .3s, color .3s;
   }
   h1, h2, h3, h4 { font-family: var(--f-display); font-weight: 400; letter-spacing: .005em; text-wrap: balance }
+  /* Frenar la bajada de fotos y videos: sin arrastrar a la compu ni "guardar imagen" al mantener apretado en el celular.
+     Es solo para el usuario común; el navegador ya tiene el archivo. El clic derecho y el arrastre los corta SinDescarga. */
+  img, video { -webkit-user-drag: none; user-select: none; -webkit-touch-callout: none }
   :focus-visible { outline: 2.5px solid var(--gold); outline-offset: 3px; border-radius: 8px }
   .lu-sheen { mix-blend-mode: screen } /* el brillo que cruza el logo */
   @media (prefers-reduced-motion: reduce) {

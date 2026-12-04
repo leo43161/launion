@@ -80,7 +80,7 @@ function Galeria({ fotos, nombre, video }: { fotos: string[]; nombre: string; vi
           }}>
           {piezas.map((x, j) => "video" in x ? (
             <div key="video" className="flex-[0_0_100%] relative h-full snap-start" role="group" aria-label={`Video de ${nombre}`}>
-              <video ref={vid} src={media(x.video)} controls playsInline preload="metadata" className="w-full h-full object-contain bg-night" />
+              <video ref={vid} src={media(x.video)} controls controlsList="nodownload" disablePictureInPicture playsInline preload="metadata" className="w-full h-full object-contain bg-night" />
             </div>
           ) : (
             <button key={j} tabIndex={j === i ? 0 : -1} aria-label={`Ampliar: ${x.alt}`} onClick={() => { setI(j); lb.current!.showModal(); }}

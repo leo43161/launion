@@ -79,6 +79,11 @@ export const parseDec = (s: string): number | null => {
 };
 /** Presupuestos: precio = costo × multiplicador, al centavo. */
 export const precioPresupuesto = (costo: number | Monto, multiplicador: number | Monto): number => Math.round(Number(costo) * Number(multiplicador) * 100) / 100;
+/** El descuento total de una venta: primero el porcentual sobre el subtotal y después el monto fijo. Igual que en api/rutas/ventas.php. */
+export function montoDescuento(subtotal: number, pct: number, fijo: number): number {
+  const porcentual = Math.round((subtotal * pct) / 100 * 100) / 100;
+  return Math.round((porcentual + fijo) * 100) / 100;
+}
 /** Subir precios en bloque: el precio × (1 + porcentaje / 100), redondeado para arriba a $ 1.000 (como "Usar" del presupuesto)
  *  o a pesos enteros. Primero al centavo: 850.000 × 1,1 da 935.000,0000001 y sin eso subiría a 936.000. Igual que precio_subido() en la API. */
 export function subirPrecio(monto: number | Monto, porcentaje: number, redondear: boolean): number {

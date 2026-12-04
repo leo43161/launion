@@ -68,7 +68,7 @@ export default function Ventas() {
     <>
       <title>Ventas · La Unión</title>
       <div className="page-head">
-        <div><h1>Ventas</h1><p>Cada venta con su cliente, sus muebles, la entrega prometida y lo que falta cobrar.</p></div>
+        <div><h1>Ventas</h1><p>Cada venta con su cliente, sus muebles, la entrega prometida y el total.</p></div>
         <Link className="btn btn-primary" href="/admin/ventas/nueva/"><Icono n="plus" />Nueva venta</Link>
       </div>
 
@@ -106,11 +106,10 @@ export default function Ventas() {
         : !filas.length ? <div className="empty"><Icono n="search" /><p>{f.q ? `No hay ventas para “${f.q}”.` : "No hay ventas con este filtro."}</p></div>
         : (
           <div className="table-wrap"><table className="table cards">
-            <thead><tr><th>Venta</th><th>Cliente</th><th>Muebles</th><th>Vendedor</th><th>Entrega</th><th className="num">Saldo</th></tr></thead>
+            <thead><tr><th>Venta</th><th>Cliente</th><th>Muebles</th><th>Vendedor</th><th>Entrega</th><th className="num">Total</th></tr></thead>
             <tbody>
               {filas.map((v) => {
                 const s = situacion(v);
-                const debe = saldo(v);
                 const href = `/admin/ventas/ver/?id=${v.id}`;
                 return (
                   <tr key={v.id} className={`click ${s.texto === "Atrasada" ? "late" : ""}`} onClick={() => router.push(href)}>
@@ -123,7 +122,7 @@ export default function Ventas() {
                       <span className="cell-sub">{s.texto === "En curso" || s.texto === "Atrasada" ? <span style={s.texto === "Atrasada" ? { color: "var(--bad)", fontWeight: 700 } : undefined}>{cuandoEntrega(v.fecha_entrega)}</span>
                         : <span className={`badge ${s.tono}`}>{s.texto}</span>}{v.tipo_entrega === "retiro" && " · Retira"}</span>
                     </td>
-                    <td className="num right" data-label="Saldo">{v.estado === "cancelada" ? "—" : debe > 0 ? ars(debe) : Number(v.financiado) > 0 ? <span className="badge gold">En cuotas</span> : <span className="badge ok">Pagada</span>}</td>
+                    <td className="num right" data-label="Total">{v.estado === "cancelada" ? <span className="muted tnum">{ars(Number(v.total))}</span> : <b className="tnum">{ars(Number(v.total))}</b>}</td>
                   </tr>
                 );
               })}

@@ -6,12 +6,12 @@
 // (?venta=1) y vuelve acá con ?presupuesto=<id>.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, media, subir } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
-import { ars, fecha, hoyISO, norm, numeroVenta, parsePesos, pesos, precioPresupuesto, telefonoLindo } from "@/lib/formato";
+import { ars, dec, fecha, hoyISO, montoDescuento, norm, numeroVenta, parseDec, parsePesos, pesos, precioPresupuesto, telefonoLindo } from "@/lib/formato";
 import { ESTADO_CIVIL, FRECUENCIA, direccionTexto, textoCuotas } from "@/lib/ventas";
-import type { Cliente, ClienteFila, Frecuencia, Monto, OpcionesVenta, PagoGuardar, PresupuestoFila, TipoEntrega, Venta, VentaEditar, VentaGuardar } from "@/lib/tipos";
+import type { Bit, Cliente, ClienteFila, Frecuencia, Monto, OpcionesVenta, PagoGuardar, PresupuestoFila, TipoEntrega, Venta, VentaEditar, VentaGuardar } from "@/lib/tipos";
 import { CamposCliente, CamposComercio, aClienteForm, clave, clientePedido, clienteVacio, faltanCliente, faltanComercio, type ClienteForm, type Dir } from "@/components/FormCliente";
 import { Icono } from "@/components/Icono";
 import { Modal } from "@/components/Modal";
@@ -20,7 +20,7 @@ import { useAviso } from "@/components/Avisos";
 const BORRADOR = "lu-venta-borrador";
 
 /** El formulario guarda todo como texto, como lo escribe la persona. Se convierte al calcular y al guardar. Los datos del cliente, en ClienteForm. */
-interface Item { k: string; presupuesto_id: number | null; producto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: string; precio: string; notas_taller: string; adjuntos: string[]; foto: string | null }
+interface Item { k: string; presupuesto_id: number | null; producto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: string; precio: string; notas_taller: string; adjuntos: string[]; foto: string | null; precio_contado?: number; precio_lista?: number; es_lista: boolean }
 interface Pago { k: string; medio_pago_id: string; monto: string; cuenta_bancaria_id: string; posnet_plan_id: string }
 interface Form extends ClienteForm {
   paso: Paso;
@@ -28,10 +28,11 @@ interface Form extends ClienteForm {
   cliente_id: number | null;
   anteriores: { id: number; numero: number }[]; // ventas anteriores del cliente elegido
   items: Item[];
-  fecha_entrega: string; tipo_entrega: TipoEntrega; descuento: string; notas: string;
+  fecha_entrega: string; tipo_entrega: TipoEntrega; entrega_a: "particular" | "comercial"; descuento_pct: string; descuento: string; notas: string;
   pagos: Pago[];
   financia: boolean;
-  credito: { cuotas: string; monto_cuota: string; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string };
+  credito: { cuotas: string; monto_cuota: string; recargo_pct: string; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string };
+  cobradoPrevio: number; // al editar: lo ya cobrado sin la financiación (anticipos). En alta, 0.
 }
 
 type Paso = "cliente" | "comercio" | "muebles" | "pago" | "revisar";
@@ -43,29 +44,35 @@ function nuevo(op: OpcionesVenta, empleado: number | null): Form {
   return {
     paso: "cliente", vendedor_id: empleado ? String(empleado) : "", cliente_id: null, anteriores: [],
     ...clienteVacio(op),
-    items: [], fecha_entrega: masDias(21), tipo_entrega: "envio", descuento: "", notas: "",
+    items: [], fecha_entrega: masDias(21), tipo_entrega: "envio", entrega_a: "particular", descuento_pct: "", descuento: "", notas: "",
     pagos: [pagoVacio(op)], financia: false,
-    credito: { cuotas: "", monto_cuota: "", frecuencia_cuotas: "", fecha_primer_vencimiento: "", referencia: "" },
+    credito: { cuotas: "", monto_cuota: "", recargo_pct: "", frecuencia_cuotas: "", fecha_primer_vencimiento: "", referencia: "" },
+    cobradoPrevio: 0,
   };
 }
 const pagoVacio = (op: OpcionesVenta): Pago => ({ k: clave(), medio_pago_id: String(op.medios.find((m) => m.tipo === "efectivo")?.id ?? op.medios[0]?.id ?? ""), monto: "", cuenta_bancaria_id: String(op.cuentas[0]?.id ?? ""), posnet_plan_id: "" });
 
-/** El precio de un presupuesto: el final o, si no tiene, costo × multiplicador. */
+/** El precio de contado de un presupuesto: el final o, si no tiene, costo × multiplicador. */
 const precioDe = (p: { precio_final: Monto | null; costo: Monto; multiplicador: Monto }) => Number(p.precio_final) || precioPresupuesto(p.costo, p.multiplicador);
+/** El precio de lista: el final de lista o, si no tiene, costo × multiplicador de lista. */
+const precioListaDe = (p: { precio_final_lista: Monto | null; costo: Monto; multiplicador_lista: Monto }) => Number(p.precio_final_lista) || precioPresupuesto(p.costo, p.multiplicador_lista);
 /** El mueble que sale de un presupuesto: su nombre, su foto (o la del modelo), el código del modelo y su precio.
+ *  Arranca con el precio de contado; el vendedor puede pasar a lista en la ventana del mueble. Guarda los dos para esos botones.
  *  La descripción arranca con el nombre (las notas del presupuesto son internas: en los del Excel dicen de qué hoja vinieron). */
 async function desdePresupuesto(id: number): Promise<Item> {
   const { presupuesto: p } = await api("presupuesto", { query: { id: String(id) } });
   return { k: clave(), presupuesto_id: p.id, producto_id: p.producto_id, codigo: p.codigo ?? "", nombre: p.nombre, descripcion: p.nombre,
-    cantidad: "1", precio: pesos(precioDe(p)), notas_taller: "", adjuntos: [], foto: p.foto };
+    cantidad: "1", precio: pesos(precioDe(p)), notas_taller: "", adjuntos: [], foto: p.foto, precio_contado: precioDe(p), precio_lista: precioListaDe(p), es_lista: false };
 }
 
 /** Un cliente de la agenda en el paso 1. comercio: el que ya estaba cargado, si el cliente no tiene uno. */
 const delCliente = (x: Cliente, anteriores: Form["anteriores"], comercio: Form["comercio"]): Partial<Form> => ({ cliente_id: x.id, anteriores, ...aClienteForm(x, comercio) });
 
-/** Una venta ya creada, para editarla: carga el cliente, los muebles y la entrega. El plan de pago no se edita acá (se corrige en Pagos). */
+/** Una venta ya creada, para editarla: carga el cliente, los muebles, la entrega y la financiación. Los anticipos (efectivo/tarjeta) se corrigen en Pagos. */
 function deVenta(v: Venta, op: OpcionesVenta): Form {
   const base = nuevo(op, null);
+  const credito = v.cobros.find((c) => c.medio_tipo === "credito_casa" && !c.anulado_en); // la financiación en cuotas (editable acá)
+  const anticipos = v.cobros.filter((c) => !c.anulado_en && (c.concepto === "sena" || c.concepto === "anticipo" || c.concepto === "pago_total")); // lo editable como anticipo
   return {
     ...base,
     paso: "cliente",
@@ -73,31 +80,53 @@ function deVenta(v: Venta, op: OpcionesVenta): Form {
     cliente_id: v.cliente_id,
     ...aClienteForm(v.cliente, base.comercio),
     items: v.items.map((it) => ({ k: clave(), presupuesto_id: it.presupuesto_id, producto_id: it.producto_id, codigo: it.codigo ?? "", nombre: it.nombre,
-      descripcion: it.descripcion ?? "", cantidad: String(it.cantidad), precio: pesos(Number(it.precio_unitario)), notas_taller: it.notas_taller ?? "", adjuntos: it.adjuntos, foto: it.url_foto })),
+      descripcion: it.descripcion ?? "", cantidad: String(it.cantidad), precio: pesos(Number(it.precio_unitario)), es_lista: it.precio_lista === 1, notas_taller: it.notas_taller ?? "", adjuntos: it.adjuntos, foto: it.url_foto })),
     fecha_entrega: v.fecha_entrega.slice(0, 10),
     tipo_entrega: v.tipo_entrega,
+    entrega_a: v.direccion_entrega?.tipo === "comercial" ? "comercial" : "particular",
+    descuento_pct: Number(v.descuento_pct) ? dec(Number(v.descuento_pct)) : "",
     descuento: Number(v.descuento) ? pesos(Number(v.descuento)) : "",
     notas: v.notas ?? "",
+    pagos: anticipos.map((c) => ({ k: clave(), medio_pago_id: String(c.medio_pago_id), monto: pesos(Number(c.monto)), cuenta_bancaria_id: c.cuenta_bancaria_id ? String(c.cuenta_bancaria_id) : "", posnet_plan_id: c.posnet_plan_id ? String(c.posnet_plan_id) : "" })),
+    financia: !!credito,
+    credito: credito ? {
+      cuotas: String(credito.cuotas ?? ""),
+      monto_cuota: credito.monto_cuota != null ? pesos(Number(credito.monto_cuota)) : "",
+      recargo_pct: Number(credito.recargo_pct) ? dec(Number(credito.recargo_pct)) : "",
+      frecuencia_cuotas: credito.frecuencia_cuotas ?? "",
+      fecha_primer_vencimiento: credito.fecha_primer_vencimiento?.slice(0, 10) ?? "",
+      referencia: credito.referencia ?? "",
+    } : base.credito,
+    // Lo ya cobrado que NO se edita acá: pagado − financiación − anticipos (los anticipos ahora están en pagos). Son los pagos del saldo hechos en Pagos.
+    cobradoPrevio: Math.round((Number(v.pagado) - Number(v.financiado) - anticipos.reduce((s, c) => s + Number(c.monto), 0)) * 100) / 100,
   };
 }
 
 /** Plata escrita ("150.000") → número; vacío o mal escrito = 0. */
 const plata = (s: string) => { const v = parsePesos(s); return v != null && Number.isFinite(v) ? v : 0; };
 const entero = (s: string) => Math.max(0, Math.floor(Number(s.replace(/\D/g, "")) || 0));
+/** Porcentaje escrito ("10", "10,5") → número 0–100; vacío o mal escrito = 0. */
+const porc = (s: string) => { const v = parseDec(String(s ?? "").replace("%", "")); return v != null && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0; };
 
 /** Las cuentas del resumen, las mismas que hace la API. */
 function cuentas(f: Form, op: OpcionesVenta) {
   const subtotal = f.items.reduce((s, x) => s + entero(x.cantidad) * plata(x.precio), 0);
-  const total = subtotal - plata(f.descuento);
-  const anticipo = f.pagos.reduce((s, p) => s + plata(p.monto), 0);
+  const descPorc = Math.round((subtotal * porc(f.descuento_pct)) / 100 * 100) / 100; // la parte del descuento porcentual
+  const descFijo = plata(f.descuento);
+  const descuento = montoDescuento(subtotal, porc(f.descuento_pct), descFijo); // porcentual + fijo
+  const total = subtotal - descuento;
+  const anticipo = f.cobradoPrevio + f.pagos.reduce((s, p) => s + plata(p.monto), 0);
   const recargo = f.pagos.reduce((s, p) => {
     const plan = op.planes.find((x) => String(x.id) === p.posnet_plan_id);
     return s + (plan && esTarjeta(op, p) ? Math.round(plata(p.monto) * Number(plan.recargo_pct)) / 100 : 0);
   }, 0);
-  const financiado = f.financia ? Math.max(0, total - anticipo) : 0;
+  const financiado = f.financia ? Math.max(0, total - anticipo) : 0; // lo que cubre el saldo (sin el recargo), base del recargo
   const cuotas = entero(f.credito.cuotas);
-  const cuota = f.credito.monto_cuota.trim() ? plata(f.credito.monto_cuota) : financiado && cuotas ? Math.ceil(financiado / cuotas) : 0;
-  return { subtotal, total, anticipo, recargo, financiado, cuotas, cuota, saldo: total - anticipo - financiado };
+  // Valor de cuota: el que se escribió o, si no, el saldo con recargo dividido por las cuotas. El total y el recargo se derivan de él (coherentes).
+  const cuota = f.credito.monto_cuota.trim() ? plata(f.credito.monto_cuota) : financiado && cuotas ? Math.ceil(financiado * (1 + porc(f.credito.recargo_pct) / 100) / cuotas) : 0;
+  const totalFin = f.financia ? cuota * cuotas : 0; // lo que el cliente paga en cuotas
+  const recargoFin = Math.max(0, totalFin - financiado); // el recargo en pesos
+  return { subtotal, descPorc, descFijo, descuento, total, anticipo, recargo, financiado, recargoFin, totalFin, cuotas, cuota, saldo: total - anticipo - financiado };
 }
 const tipoMedio = (op: OpcionesVenta, p: Pago) => op.medios.find((m) => String(m.id) === p.medio_pago_id)?.tipo;
 const esTarjeta = (op: OpcionesVenta, p: Pago) => tipoMedio(op, p) === "tarjeta_debito" || tipoMedio(op, p) === "tarjeta_credito";
@@ -116,22 +145,22 @@ function faltan(paso: Paso, f: Form, op: OpcionesVenta, edicion = false): string
   if (paso === "pago") {
     const c = cuentas(f, op);
     if (!f.fecha_entrega) e.push("la fecha de entrega");
-    if (plata(f.descuento) > c.subtotal) e.push("el descuento: supera el subtotal");
-    if (!edicion) { // al editar no se toca el plan de pago (los cobros se corrigen en Pagos)
-      if (!f.pagos.length || f.pagos.some((p) => !p.medio_pago_id || plata(p.monto) <= 0)) e.push("el anticipo: cuánto paga hoy y cómo");
-      if (c.anticipo > c.total) e.push("el anticipo: supera el total");
-      if (f.financia) {
-        if (c.financiado <= 0) e.push("las cuotas: no queda saldo para financiar");
-        if (!c.cuotas) e.push("la cantidad de cuotas");
-        if (!f.credito.fecha_primer_vencimiento) e.push("la fecha de la primera cuota");
-      }
+    if (c.descuento > c.subtotal) e.push("los descuentos: superan el subtotal");
+    const malPago = f.pagos.some((p) => !p.medio_pago_id || plata(p.monto) <= 0);
+    if (!edicion && (!f.pagos.length || malPago)) e.push("el anticipo: cuánto paga hoy y cómo"); // al crear, el anticipo es obligatorio
+    if (edicion && malPago) e.push("el anticipo: revisá cada pago (el monto y cómo paga)"); // al editar puede no haber (todo financiado), pero los que haya van completos
+    if (c.anticipo > c.total) e.push("el anticipo: supera el total");
+    if (f.financia) { // la financiación en cuotas se valida al crear y al editar
+      if (c.financiado <= 0) e.push("las cuotas: no queda saldo para financiar");
+      if (!c.cuotas) e.push("la cantidad de cuotas");
+      if (!f.credito.fecha_primer_vencimiento) e.push("la fecha de la primera cuota");
     }
   }
   if (paso === "revisar") return pasosDe(f).filter((p) => p !== "revisar").flatMap((p) => faltan(p, f, op, edicion));
   return e;
 }
 
-const itemsPedido = (f: Form) => f.items.map((x) => ({ producto_id: x.producto_id, presupuesto_id: x.presupuesto_id ?? null, codigo: x.codigo, nombre: x.nombre, descripcion: x.descripcion, cantidad: entero(x.cantidad) || null, precio_unitario: parsePesos(x.precio), notas_taller: x.notas_taller, adjuntos: x.adjuntos }));
+const itemsPedido = (f: Form) => f.items.map((x) => ({ producto_id: x.producto_id, presupuesto_id: x.presupuesto_id ?? null, codigo: x.codigo, nombre: x.nombre, descripcion: x.descripcion, cantidad: entero(x.cantidad) || null, precio_unitario: parsePesos(x.precio), precio_lista: (x.es_lista ? 1 : 0) as Bit, notas_taller: x.notas_taller, adjuntos: x.adjuntos }));
 
 function aPedido(f: Form): VentaGuardar {
   const pago = (p: Pago): PagoGuardar => ({ medio_pago_id: Number(p.medio_pago_id), monto: parsePesos(p.monto), cuenta_bancaria_id: Number(p.cuenta_bancaria_id) || null, posnet_plan_id: Number(p.posnet_plan_id) || null, referencia: "" });
@@ -139,17 +168,14 @@ function aPedido(f: Form): VentaGuardar {
     vendedor_id: Number(f.vendedor_id) || null,
     cliente: clientePedido(f, f.cliente_id),
     items: itemsPedido(f),
-    fecha_entrega: f.fecha_entrega, tipo_entrega: f.tipo_entrega, descuento: parsePesos(f.descuento), notas: f.notas,
+    fecha_entrega: f.fecha_entrega, tipo_entrega: f.tipo_entrega, entrega_a: f.entrega_a, descuento_pct: parseDec(f.descuento_pct.replace("%", "")), descuento: parsePesos(f.descuento), notas: f.notas,
     pagos: f.pagos.map(pago),
-    credito: f.financia ? { cuotas: entero(f.credito.cuotas) || null, monto_cuota: parsePesos(f.credito.monto_cuota), frecuencia_cuotas: f.credito.frecuencia_cuotas, fecha_primer_vencimiento: f.credito.fecha_primer_vencimiento, referencia: f.credito.referencia } : null,
+    credito: f.financia ? { cuotas: entero(f.credito.cuotas) || null, monto_cuota: parsePesos(f.credito.monto_cuota), recargo_pct: porc(f.credito.recargo_pct), frecuencia_cuotas: f.credito.frecuencia_cuotas, fecha_primer_vencimiento: f.credito.fecha_primer_vencimiento, referencia: f.credito.referencia } : null,
   };
 }
 
-/** Lo que se manda a editar: como el alta pero sin el plan de pago (los cobros no se tocan). */
-const aPedidoEditar = (f: Form, id: number): VentaEditar => ({
-  id, vendedor_id: Number(f.vendedor_id) || null, cliente: clientePedido(f, f.cliente_id), items: itemsPedido(f),
-  fecha_entrega: f.fecha_entrega, tipo_entrega: f.tipo_entrega, descuento: parsePesos(f.descuento), notas: f.notas,
-});
+/** Lo que se manda a editar: como el alta (anticipos y financiación incluidos) más el id. */
+const aPedidoEditar = (f: Form, id: number): VentaEditar => ({ ...aPedido(f), id });
 
 export default function NuevaVenta() {
   const { usuario, puede } = useSesion();
@@ -182,7 +208,9 @@ export default function NuevaVenta() {
       }
       let borrador: Form | null = null;
       try { borrador = JSON.parse(sessionStorage.getItem(BORRADOR) || "null"); } catch {}
-      setF(borrador?.paso ? borrador : nuevo(r, usuario?.empleado_id ?? null));
+      const base = nuevo(r, usuario?.empleado_id ?? null);
+      // Un borrador viejo (de antes de agregar campos como credito.recargo_pct) se completa con los defaults para no romper.
+      setF(borrador?.paso ? { ...base, ...borrador, credito: { ...base.credito, ...borrador.credito } } : base);
       const parametros = new URLSearchParams(location.search);
       const creado = Number(parametros.get("presupuesto")); // vuelve de "Presupuesto nuevo": se agrega a la venta
       const cliente = Number(parametros.get("cliente")); // viene de la ficha del cliente: se carga en el paso 1 (los muebles y pagos ya cargados quedan)
@@ -295,11 +323,12 @@ export default function NuevaVenta() {
             <dt>Muebles</dt><dd>{form.items.reduce((s, x) => s + entero(x.cantidad), 0) || "—"}</dd>
             <dt>Entrega</dt><dd>{fecha(form.fecha_entrega)}</dd>
             <dt>Subtotal</dt><dd>{ars(c.subtotal)}</dd>
-            {plata(form.descuento) > 0 && <><dt>Descuento</dt><dd>− {ars(plata(form.descuento))}</dd></>}
+            {c.descPorc > 0 && <><dt>Descuento {dec(porc(form.descuento_pct))} %</dt><dd>− {ars(c.descPorc)}</dd></>}
+            {c.descFijo > 0 && <><dt>Descuento</dt><dd>− {ars(c.descFijo)}</dd></>}
             <dt><b>Total</b></dt><dd><b>{ars(c.total)}</b></dd>
             <dt>Anticipo hoy</dt><dd>{c.anticipo ? ars(c.anticipo) : "—"}</dd>
             {c.recargo > 0 && <><dt>Recargo de tarjeta</dt><dd>{ars(c.recargo)}</dd></>}
-            {form.financia && <><dt>En {c.cuotas || "?"} cuotas</dt><dd>{ars(c.financiado)}</dd></>}
+            {form.financia && <><dt>En {c.cuotas || "?"} cuotas</dt><dd>{ars(c.totalFin)}{c.recargoFin > 0 && <span className="muted"> (+{dec(porc(form.credito.recargo_pct))} %)</span>}</dd></>}
             <dt><b>Saldo</b></dt><dd><b>{ars(c.saldo)}</b></dd>
           </dl>
         </aside>
@@ -396,7 +425,7 @@ function ElegirPresupuesto({ alElegir, alCerrar }: { alElegir: (id: number) => v
             <button key={p.id} type="button" onClick={() => alElegir(p.id)}>
               {p.foto ? <img className="thumb" src={media(p.foto)} alt="" loading="lazy" /> : <span className="thumb" style={{ display: "grid", placeItems: "center", color: "var(--faint)" }}><Icono n="image" /></span>}
               <span className="grow" style={{ textAlign: "left" }}><b>{p.nombre}</b><br /><span className="small muted">{[p.grupo || "Sin grupo", p.producto && `Modelo: ${p.producto}`].filter(Boolean).join(" · ")}</span></span>
-              <span className="tnum small">{ars(precioDe(p))}</span>
+              <span className="tnum small" style={{ textAlign: "right" }}>{ars(precioDe(p))}<br /><span className="muted">lista {ars(precioListaDe(p))}</span></span>
             </button>))}</div>
         ) : <p className="muted">{lista.length ? "No hay presupuestos con esa búsqueda" : "Todavía no hay presupuestos"}: {nuevo}.</p>}
       </div>
@@ -447,6 +476,12 @@ function EditarMueble({ inicial, alGuardar, alCerrar }: { inicial: Item; alGuard
             onChange={(e) => poner({ precio: e.target.value })} onBlur={(e) => { const v = parsePesos(e.target.value); if (v != null && Number.isFinite(v)) poner({ precio: pesos(v) }); }} /></span></label>
           <div className="field"><span>Subtotal</span><div className="input" style={{ display: "flex", alignItems: "center", background: "var(--surface-2)" }}><b className="tnum">{ars(entero(x.cantidad) * plata(x.precio))}</b></div></div>
         </div>
+        {x.precio_contado != null && x.precio_lista != null && (
+          <div className="row" style={{ alignItems: "center", gap: 8 }}><span className="small muted">Precio del presupuesto:</span>
+            <button type="button" className="btn btn-sm btn-ghost" aria-pressed={!x.es_lista} onClick={() => poner({ precio: pesos(x.precio_contado!), es_lista: false })}>Contado {ars(x.precio_contado)}</button>
+            <button type="button" className="btn btn-sm btn-ghost" aria-pressed={x.es_lista} onClick={() => poner({ precio: pesos(x.precio_lista!), es_lista: true })}>Lista {ars(x.precio_lista)}</button>
+          </div>
+        )}
         <label className="field"><span>Notas para el taller (opcional)</span><textarea className="textarea" rows={2} value={x.notas_taller} placeholder="Tiradores negros, espejo del lado derecho…" onChange={(e) => poner({ notas_taller: e.target.value })} /></label>
         <div className="field"><span>Fotos del lugar o croquis (opcional)</span>
           <div className="attach">
@@ -467,16 +502,25 @@ function EditarMueble({ inicial, alGuardar, alCerrar }: { inicial: Item; alGuard
 
 function PasoPago({ f, op, cambiar, edicion }: { f: Form; op: OpcionesVenta; cambiar: (c: Partial<Form>) => void; edicion: boolean }) {
   const c = cuentas(f, op);
+  const dirDe = (d: ClienteForm["direccion"]) => direccionTexto({ calle: d.calle, numero: d.numero || null, piso: d.piso || null, departamento: d.departamento || null, barrio: d.barrio || null, localidad: d.localidad_id === "otros" ? d.localidad_nueva : op.localidades.find((l) => String(l.id) === d.localidad_id)?.nombre ?? "" });
+  const hayComercio = f.tipo === "negocio" && !!f.comercio.direccion.calle.trim(); // solo entonces hay dos direcciones para elegir
+  const entregaA = hayComercio ? f.entrega_a : "particular";
   const pago = (n: number, cambio: Partial<Pago>) => cambiar({ pagos: f.pagos.map((p, j) => (j === n ? { ...p, ...cambio } : p)) });
   const credito = (cambio: Partial<Form["credito"]>) => cambiar({ credito: { ...f.credito, ...cambio } });
   const hayCredito = op.medios.some((m) => m.tipo === "credito_casa");
+  // Financiación coherente: los tres campos (cuotas, recargo %, valor de cuota) se mantienen consistentes entre sí.
+  const fin = c.financiado; // el saldo a financiar, base del recargo
+  const cuotaDe = (n: number, pct: number) => (fin > 0 && n > 0 ? pesos(Math.ceil((fin * (1 + pct / 100)) / n)) : ""); // valor de cuota = saldo con recargo / cuotas
+  const setCuotas = (v: string) => { const d = v.replace(/\D/g, ""); credito({ cuotas: d, monto_cuota: cuotaDe(Number(d) || 0, porc(f.credito.recargo_pct)) }); };
+  const setRecargo = (v: string) => credito({ recargo_pct: v, monto_cuota: cuotaDe(entero(f.credito.cuotas), porc(v)) });
+  const setCuota = (v: string) => { const n = entero(f.credito.cuotas), valor = plata(v); const pct = fin > 0 && n > 0 ? Math.max(0, Math.round(((valor * n) / fin - 1) * 10000) / 100) : 0; credito({ monto_cuota: valor ? pesos(valor) : "", recargo_pct: pct ? dec(pct) : "0" }); };
   const dinero = (valor: string, poner: (v: string) => void, etiqueta: string) => (
     <span className="input-money"><span>$</span><input inputMode="numeric" aria-label={etiqueta} value={valor} placeholder="0"
       onChange={(e) => poner(e.target.value)} onBlur={(e) => { const v = parsePesos(e.target.value); if (v != null && Number.isFinite(v)) poner(pesos(v)); }} /></span>
   );
   return (
-    <div className="stack">
-      <h2>{edicion ? "Entrega" : "Entrega y plan de pago"}</h2>
+    <div className="stack paso-pago">
+      <h2>Entrega y plan de pago</h2>
       <div className="grid-2">
         <label className="field"><span>Entrega prometida *</span><input className="input" type="date" value={f.fecha_entrega} onChange={(e) => cambiar({ fecha_entrega: e.target.value })} /></label>
         <div className="field"><span>Entrega</span>
@@ -484,68 +528,93 @@ function PasoPago({ f, op, cambiar, edicion }: { f: Form; op: OpcionesVenta; cam
             <button type="button" aria-pressed={f.tipo_entrega === "envio"} onClick={() => cambiar({ tipo_entrega: "envio" })}><Icono n="truck" /> Envío e instalación</button>
             <button type="button" aria-pressed={f.tipo_entrega === "retiro"} onClick={() => cambiar({ tipo_entrega: "retiro" })}><Icono n="store" /> Retira en el showroom</button>
           </div>
-          {f.tipo_entrega === "envio" && <small>En {direccionTexto({ ...f.direccion, numero: f.direccion.numero || null, piso: f.direccion.piso || null, departamento: f.direccion.departamento || null, barrio: f.direccion.barrio || null, localidad: op.localidades.find((l) => String(l.id) === f.direccion.localidad_id)?.nombre ?? "" })}</small>}
+          {f.tipo_entrega === "envio" && (hayComercio ? <>
+            <div className="seg" role="group" style={{ marginTop: 6 }}>
+              <button type="button" aria-pressed={entregaA === "particular"} onClick={() => cambiar({ entrega_a: "particular" })}>Al hogar</button>
+              <button type="button" aria-pressed={entregaA === "comercial"} onClick={() => cambiar({ entrega_a: "comercial" })}>Al comercio</button>
+            </div>
+            <small>{entregaA === "comercial" ? dirDe(f.comercio.direccion) : dirDe(f.direccion)}</small>
+          </> : <small>En {dirDe(f.direccion)}</small>)}
         </div>
       </div>
-      <label className="field" style={{ maxWidth: 280 }}><span>Descuento (opcional)</span>{dinero(f.descuento, (v) => cambiar({ descuento: v }), "Descuento")}<small>Total: <b className="tnum">{ars(c.total)}</b></small></label>
+      <section className="plan-pago">
+        <div className="cab">
+          <span className="ico"><Icono n="cash" /></span>
+          <div><h3>Plan de pago</h3><p className="small muted">El descuento, lo que entrega hoy y el saldo en cuotas.</p></div>
+        </div>
 
-      {edicion ? <p className="alert info"><Icono n="info" /><span>El plan de pago no se edita acá. Para cambiar anticipos o cuotas, usá la pestaña <b>Pagos</b> de la venta (registrar o anular cobros).</span></p> : <>
-      <hr style={{ border: 0, borderTop: "1px solid var(--line)", margin: "4px 0" }} />
-      <div><h3>Anticipo</h3><p className="small muted">Lo que paga hoy. Se puede repartir: una parte en efectivo y otra con tarjeta, por ejemplo.</p></div>
-      {f.pagos.map((p, n) => {
-        const tipo = tipoMedio(op, p);
-        const planes = planesDe(op, p);
-        const plan = op.planes.find((x) => String(x.id) === p.posnet_plan_id);
-        const recargo = plan && esTarjeta(op, p) ? Math.round(plata(p.monto) * Number(plan.recargo_pct)) / 100 : 0;
-        return (
-          <div key={p.k} className="stack-sm" style={{ paddingBottom: 10, borderBottom: "1px solid var(--line-2)" }}>
-            <div className="grid-3" style={{ alignItems: "end" }}>
-              <label className="field"><span>Cómo paga *</span>
-                <select className="select" value={p.medio_pago_id} onChange={(e) => pago(n, { medio_pago_id: e.target.value, posnet_plan_id: "" })}>
-                  {op.medios.filter((m) => m.tipo !== "credito_casa").map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
-                </select></label>
-              <label className="field"><span>Monto *</span>{dinero(p.monto, (v) => pago(n, { monto: v }), `Monto del anticipo ${n + 1}`)}</label>
-              {tipo === "transferencia" && op.cuentas.length > 0 && <label className="field"><span>A qué cuenta entró</span>
-                <select className="select" value={p.cuenta_bancaria_id} onChange={(e) => pago(n, { cuenta_bancaria_id: e.target.value })}>
-                  {op.cuentas.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
-                </select></label>}
-              {esTarjeta(op, p) && planes.length > 0 && <label className="field"><span>Posnet y cuotas</span>
-                <select className="select" value={p.posnet_plan_id} onChange={(e) => pago(n, { posnet_plan_id: e.target.value })}>
-                  <option value="">Sin recargo</option>
-                  {planes.map((x) => <option key={x.id} value={x.id}>{planTexto(x)}</option>)}
-                </select></label>}
-            </div>
-            <div className="spread">
-              <span className="small muted">{recargo > 0 && plan ? `Con recargo se cobran ${ars(plata(p.monto) + recargo)}${plan.cuotas > 1 ? `: ${plan.cuotas} cuotas de ${ars((plata(p.monto) + recargo) / plan.cuotas)}` : ""}`
-                : tipo === "efectivo" ? (op.caja_abierta ? "Entra a la caja abierta." : "La caja está cerrada: entra a la próxima que se abra.") : ""}</span>
-              {f.pagos.length > 1 && <button type="button" className="btn btn-sm btn-ghost" onClick={() => cambiar({ pagos: f.pagos.filter((_, j) => j !== n) })}><Icono n="trash" />Quitar</button>}
-            </div>
-          </div>
-        );
-      })}
-      <div><button type="button" className="btn btn-sm" onClick={() => cambiar({ pagos: [...f.pagos, pagoVacio(op)] })}><Icono n="plus" />Otra forma de pago</button></div>
+        <div className="grid-2" style={{ maxWidth: 440, alignItems: "end" }}>
+          <label className="field"><span>Descuento % (opcional)</span>
+            <input className="input" inputMode="decimal" value={f.descuento_pct} placeholder="0" onChange={(e) => cambiar({ descuento_pct: e.target.value })} /></label>
+          <label className="field"><span>Descuento fijo (opcional)</span>{dinero(f.descuento, (v) => cambiar({ descuento: v }), "Descuento fijo")}</label>
+        </div>
+        <div className="total-ln">
+          <span className="small muted">{c.descuento > 0 ? <>Subtotal {ars(c.subtotal)} · descuento {ars(c.descuento)}</> : "Total de la venta"}</span>
+          <b className="tnum">{ars(c.total)}</b>
+        </div>
 
-      {hayCredito && <>
-        <hr style={{ border: 0, borderTop: "1px solid var(--line)", margin: "4px 0" }} />
-        <label className="check"><input type="checkbox" checked={f.financia} onChange={(e) => cambiar({ financia: e.target.checked })} />
-          <span>Paga el resto en cuotas (crédito de la casa){c.total - c.anticipo > 0 && <>: <b className="tnum">{ars(c.total - c.anticipo)}</b></>}</span></label>
-        {f.financia && (
-          <div className="grid-3">
-            <label className="field"><span>Cantidad de cuotas *</span><input className="input" inputMode="numeric" value={f.credito.cuotas} onChange={(e) => credito({ cuotas: e.target.value.replace(/\D/g, "") })} /></label>
-            <label className="field"><span>Valor de cada cuota</span>
-              <span className="input-money"><span>$</span><input inputMode="numeric" value={f.credito.monto_cuota} placeholder={c.financiado && c.cuotas ? pesos(Math.ceil(c.financiado / c.cuotas)) : "0"}
-                onChange={(e) => credito({ monto_cuota: e.target.value })} onBlur={(e) => { const v = parsePesos(e.target.value); if (v != null && Number.isFinite(v)) credito({ monto_cuota: pesos(v) }); }} /></span>
-              <small>Vacío: el resto dividido por las cuotas.</small></label>
-            <label className="field"><span>Tipo (opcional)</span>
-              <select className="select" value={f.credito.frecuencia_cuotas} onChange={(e) => credito({ frecuencia_cuotas: e.target.value as Frecuencia | "" })}>
-                <option value="">—</option>{Object.entries(FRECUENCIA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select></label>
-            <label className="field"><span>Fecha de inicio *</span><input className="input" type="date" value={f.credito.fecha_primer_vencimiento} onChange={(e) => credito({ fecha_primer_vencimiento: e.target.value })} /><small>Cuándo vence la primera cuota.</small></label>
-            <label className="field"><span>Crédito Nº (opcional)</span><input className="input" value={f.credito.referencia} onChange={(e) => credito({ referencia: e.target.value })} /></label>
-          </div>
-        )}
-      </>}
-      </>}
+        <hr />
+        <div><h3 className="sub-tit">Anticipo</h3><p className="small muted">{edicion ? "Lo que ya pagó. Si cambiás un cobro en efectivo que ya entró a una caja cerrada, corregilo desde la pestaña Pagos (para que esa caja cuadre)." : "Lo que paga hoy. Se puede repartir: una parte en efectivo y otra con tarjeta, por ejemplo."}</p></div>
+        {f.pagos.map((p, n) => {
+          const tipo = tipoMedio(op, p);
+          const planes = planesDe(op, p);
+          const plan = op.planes.find((x) => String(x.id) === p.posnet_plan_id);
+          const recargo = plan && esTarjeta(op, p) ? Math.round(plata(p.monto) * Number(plan.recargo_pct)) / 100 : 0;
+          return (
+            <div key={p.k} className="pago">
+              <div className="grid-3" style={{ alignItems: "end" }}>
+                <label className="field"><span>Cómo paga *</span>
+                  <select className="select" value={p.medio_pago_id} onChange={(e) => pago(n, { medio_pago_id: e.target.value, posnet_plan_id: "" })}>
+                    {op.medios.filter((m) => m.tipo !== "credito_casa").map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                  </select></label>
+                <label className="field"><span>Monto *</span>{dinero(p.monto, (v) => pago(n, { monto: v }), `Monto del anticipo ${n + 1}`)}</label>
+                {tipo === "transferencia" && op.cuentas.length > 0 && <label className="field"><span>A qué cuenta entró</span>
+                  <select className="select" value={p.cuenta_bancaria_id} onChange={(e) => pago(n, { cuenta_bancaria_id: e.target.value })}>
+                    {op.cuentas.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+                  </select></label>}
+                {esTarjeta(op, p) && planes.length > 0 && <label className="field"><span>Posnet y cuotas</span>
+                  <select className="select" value={p.posnet_plan_id} onChange={(e) => pago(n, { posnet_plan_id: e.target.value })}>
+                    <option value="">Sin recargo</option>
+                    {planes.map((x) => <option key={x.id} value={x.id}>{planTexto(x)}</option>)}
+                  </select></label>}
+              </div>
+              <div className="spread">
+                <span className="small muted">{recargo > 0 && plan ? `Con recargo se cobran ${ars(plata(p.monto) + recargo)}${plan.cuotas > 1 ? `: ${plan.cuotas} cuotas de ${ars((plata(p.monto) + recargo) / plan.cuotas)}` : ""}`
+                  : tipo === "efectivo" ? (op.caja_abierta ? "Entra a la caja abierta." : "La caja está cerrada: entra a la próxima que se abra.") : ""}</span>
+                {f.pagos.length > 1 && <button type="button" className="btn btn-sm btn-ghost" onClick={() => cambiar({ pagos: f.pagos.filter((_, j) => j !== n) })}><Icono n="trash" />Quitar</button>}
+              </div>
+            </div>
+          );
+        })}
+        <div><button type="button" className="btn btn-sm" onClick={() => cambiar({ pagos: [...f.pagos, pagoVacio(op)] })}><Icono n="plus" />Otra forma de pago</button></div>
+
+        {hayCredito && <>
+          <hr />
+          <label className="check"><input type="checkbox" checked={f.financia} onChange={(e) => cambiar({ financia: e.target.checked })} />
+            <span>Paga el resto en cuotas (crédito de la casa){c.total - c.anticipo > 0 && <>: <b className="tnum">{ars(c.total - c.anticipo)}</b></>}</span></label>
+          {f.financia && (
+            <div className="pago">
+              <div className="grid-3">
+                <label className="field"><span>Cantidad de cuotas *</span><input className="input" inputMode="numeric" value={f.credito.cuotas} onChange={(e) => setCuotas(e.target.value)} /><small>Cambia el valor de cada cuota.</small></label>
+                <label className="field"><span>% de interés</span><input className="input" inputMode="decimal" value={f.credito.recargo_pct} placeholder="0" onChange={(e) => setRecargo(e.target.value)} /><small>Cambia el valor de cada cuota.</small></label>
+                <label className="field"><span>Valor de cada cuota</span>
+                  <span className="input-money"><span>$</span><input inputMode="numeric" value={f.credito.monto_cuota} placeholder={c.cuota ? pesos(c.cuota) : "0"}
+                    onChange={(e) => credito({ monto_cuota: e.target.value })} onBlur={(e) => setCuota(e.target.value)} /></span>
+                  <small>Si lo cambiás, se ajusta el interés.</small></label>
+                <label className="field"><span>Tipo (opcional)</span>
+                  <select className="select" value={f.credito.frecuencia_cuotas} onChange={(e) => credito({ frecuencia_cuotas: e.target.value as Frecuencia | "" })}>
+                    <option value="">—</option>{Object.entries(FRECUENCIA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select></label>
+                <label className="field"><span>Fecha de inicio *</span><input className="input" type="date" value={f.credito.fecha_primer_vencimiento} onChange={(e) => credito({ fecha_primer_vencimiento: e.target.value })} /><small>Cuándo vence la primera cuota.</small></label>
+                <label className="field"><span>Crédito Nº (opcional)</span><input className="input" value={f.credito.referencia} onChange={(e) => credito({ referencia: e.target.value })} /></label>
+              </div>
+              {c.cuotas > 0 && c.financiado > 0 && <p className="alert info" style={{ margin: 0 }}><Icono n="info" /><span>
+                {ars(c.financiado)}{c.recargoFin > 0 && <> + {ars(c.recargoFin)} de interés ({dec(porc(f.credito.recargo_pct))} %)</>} = <b>{ars(c.totalFin)}</b> en {textoCuotas(c.cuotas, f.credito.frecuencia_cuotas)} de <b>{ars(c.cuota)}</b>{f.credito.fecha_primer_vencimiento && <>, desde el {fecha(f.credito.fecha_primer_vencimiento)}</>}.
+              </span></p>}
+            </div>
+          )}
+        </>}
+      </section>
 
       <label className="field"><span>Notas de la venta (opcional)</span><textarea className="textarea" rows={2} value={f.notas} placeholder="Ej: llamar antes de ir" onChange={(e) => cambiar({ notas: e.target.value })} /></label>
     </div>
@@ -557,7 +626,7 @@ function PasoPago({ f, op, cambiar, edicion }: { f: Form; op: OpcionesVenta; cam
 function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: boolean }) {
   const c = cuentas(f, op);
   const loc = (d: Dir) => op.localidades.find((l) => String(l.id) === d.localidad_id);
-  const dir = (d: Dir) => direccionTexto({ calle: d.calle, numero: d.numero || null, piso: d.piso || null, departamento: d.departamento || null, barrio: d.barrio || null, localidad: loc(d)?.nombre ?? "" });
+  const dir = (d: Dir) => direccionTexto({ calle: d.calle, numero: d.numero || null, piso: d.piso || null, departamento: d.departamento || null, barrio: d.barrio || null, localidad: d.localidad_id === "otros" ? d.localidad_nueva : loc(d)?.nombre ?? "" });
   const medio = (p: Pago) => {
     const plan = op.planes.find((x) => String(x.id) === p.posnet_plan_id);
     const cuenta = op.cuentas.find((x) => String(x.id) === p.cuenta_bancaria_id);
@@ -571,7 +640,7 @@ function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: 
         <dt>Cliente</dt><dd>{f.nombre} {f.apellido} · DNI {f.dni}{f.estado_civil && ` · ${ESTADO_CIVIL[f.estado_civil]}`}{f.fecha_nacimiento && ` · nació el ${fecha(f.fecha_nacimiento)}`}</dd>
         <dt>Teléfonos</dt><dd>{f.telefonos.filter((t) => t.numero.trim()).map((t) => `${t.numero}${t.es_whatsapp ? " (WhatsApp)" : ""}`).join(", ")}</dd>
         {f.email && <><dt>Email</dt><dd>{f.email}</dd></>}
-        <dt>Dirección</dt><dd>{dir(f.direccion)}{loc(f.direccion) && `, ${loc(f.direccion)!.provincia}`}</dd>
+        <dt>Dirección</dt><dd>{dir(f.direccion)}{f.direccion.localidad_id === "otros" ? (f.direccion.provincia_nueva && `, ${f.direccion.provincia_nueva}`) : loc(f.direccion) && `, ${loc(f.direccion)!.provincia}`}</dd>
         {f.margen_credito && <><dt>Margen de crédito</dt><dd>{ars(plata(f.margen_credito))}</dd></>}
         {f.tipo === "negocio" && <><dt>Comercio</dt><dd>{f.comercio.nombre_comercio} · {f.comercio.rubro}{f.comercio.direccion.calle && ` · ${dir(f.comercio.direccion)}`}</dd></>}
       </dl>
@@ -583,14 +652,23 @@ function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: 
         </tbody>
       </table></div>
       <dl className="specs">
-        {plata(f.descuento) > 0 && <><dt>Descuento</dt><dd>− {ars(plata(f.descuento))}</dd></>}
+        <dt>Subtotal</dt><dd>{ars(c.subtotal)}</dd>
+        {c.descPorc > 0 && <><dt>Descuento {dec(porc(f.descuento_pct))} %</dt><dd>− {ars(c.descPorc)}</dd></>}
+        {c.descFijo > 0 && <><dt>Descuento</dt><dd>− {ars(c.descFijo)}</dd></>}
         <dt>Total</dt><dd><b>{ars(c.total)}</b></dd>
-        {!edicion && <>
+        {f.pagos.length > 0 && <>
           <dt>Anticipo</dt><dd>{f.pagos.map((p) => `${ars(plata(p.monto))} (${medio(p)})`).join(" + ")}</dd>
-          {f.financia && <><dt>Cuotas</dt><dd>{textoCuotas(c.cuotas, f.credito.frecuencia_cuotas)} de {ars(c.cuota)}, desde el {fecha(f.credito.fecha_primer_vencimiento)}{f.credito.referencia && ` · Crédito Nº ${f.credito.referencia}`}</dd></>}
-          {c.saldo > 0 && <><dt>Saldo</dt><dd>{ars(c.saldo)}, a cobrar después</dd></>}
+          {f.pagos.map((p) => {
+            const plan = op.planes.find((x) => String(x.id) === p.posnet_plan_id);
+            if (!plan || !esTarjeta(op, p) || !Number(plan.recargo_pct)) return null;
+            const base = plata(p.monto), rec = Math.round(base * Number(plan.recargo_pct)) / 100, tot = base + rec;
+            return <Fragment key={p.k}><dt>Con tarjeta</dt><dd>{plan.cuotas} {plan.cuotas === 1 ? "pago" : "cuotas"} de {ars(tot / plan.cuotas)} · total {ars(tot)} ({ars(base)} + {String(Number(plan.recargo_pct)).replace(".", ",")} %)</dd></Fragment>;
+          })}
         </>}
-        <dt>Entrega</dt><dd>{fecha(f.fecha_entrega)} · {f.tipo_entrega === "retiro" ? "Retira en el showroom" : "Envío e instalación"}</dd>
+        {edicion && f.cobradoPrevio > 0 && <><dt>Ya cobrado antes</dt><dd>{ars(f.cobradoPrevio)}</dd></>}
+        {f.financia && <><dt>Cuotas</dt><dd>{textoCuotas(c.cuotas, f.credito.frecuencia_cuotas)} de {ars(c.cuota)}{c.recargoFin > 0 && ` · total ${ars(c.totalFin)} (${ars(c.financiado)} + ${dec(porc(f.credito.recargo_pct))} %)`}{f.credito.fecha_primer_vencimiento && `, desde el ${fecha(f.credito.fecha_primer_vencimiento)}`}{f.credito.referencia && ` · Crédito Nº ${f.credito.referencia}`}</dd></>}
+        {c.saldo > 0 && <><dt>Saldo</dt><dd>{ars(c.saldo)}, a cobrar después</dd></>}
+        <dt>Entrega</dt><dd>{fecha(f.fecha_entrega)} · {f.tipo_entrega === "retiro" ? "Retira en el showroom" : `Envío e instalación${f.tipo === "negocio" && f.comercio.direccion.calle.trim() ? ` · ${f.entrega_a === "comercial" ? "al comercio" : "al hogar"}` : ""}`}</dd>
         {f.notas && <><dt>Notas</dt><dd>{f.notas}</dd></>}
       </dl>
       <div className="alert info"><Icono n="info" /><span>{edicion

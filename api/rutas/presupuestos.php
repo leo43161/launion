@@ -12,10 +12,15 @@ const FOTO_SQL = "COALESCE(NULLIF(p.url_foto, ''), (SELECT pf.url FROM productos
 
 function presupuestos_listar() {
   usuario();
+  $presupuestos = consulta('SELECT p.id, p.nombre, p.grupo, p.producto_id, pr.nombre AS producto, p.url_foto, ' . FOTO_SQL . ' AS foto,
+      p.multiplicador, p.multiplicador_lista, p.precio_final, p.precio_final_lista, ' . COSTO_SQL . ' AS costo,
+      p.ancho_cm, p.alto_cm, p.profundidad_cm, p.texto_medidas, p.caracteristicas,
+      COALESCE(p.actualizado_en, p.creado_en) AS actualizado_en
+    FROM presupuestos p LEFT JOIN productos pr ON pr.id = p.producto_id ORDER BY p.grupo IS NULL, p.grupo, p.id')->fetchAll(); // en cada grupo, en el orden en que se cargaron (el del Excel)
+  foreach ($presupuestos as &$x) $x['caracteristicas'] = json_decode($x['caracteristicas'] ?? '[]', true) ?: [];
+  unset($x);
   salir([
-    'presupuestos' => consulta('SELECT p.id, p.nombre, p.grupo, p.producto_id, pr.nombre AS producto, p.url_foto, ' . FOTO_SQL . ' AS foto, p.multiplicador, p.precio_final, ' . COSTO_SQL . ' AS costo,
-        COALESCE(p.actualizado_en, p.creado_en) AS actualizado_en
-      FROM presupuestos p LEFT JOIN productos pr ON pr.id = p.producto_id ORDER BY p.grupo IS NULL, p.grupo, p.id')->fetchAll(), // en cada grupo, en el orden en que se cargaron (el del Excel)
+    'presupuestos' => $presupuestos,
     // El último costo de cada insumo: el editor lo completa al elegir el nombre
     'insumos' => consulta('SELECT insumo, costo_unitario FROM (
         SELECT i.insumo, i.costo_unitario, ROW_NUMBER() OVER (PARTITION BY i.insumo ORDER BY COALESCE(p.actualizado_en, p.creado_en) DESC, i.id DESC) AS n
@@ -30,6 +35,7 @@ function presupuesto_ver() {
   $p = consulta('SELECT p.*, ' . COSTO_SQL . ' AS costo, ' . FOTO_SQL . ' AS foto, (SELECT pr.codigo FROM productos pr WHERE pr.id = p.producto_id) AS codigo
     FROM presupuestos p WHERE p.id = ?', [$id])->fetch();
   if (!$p) fallar('No existe ese presupuesto.', 404);
+  $p['caracteristicas'] = json_decode($p['caracteristicas'] ?? '[]', true) ?: [];
   $p['cortes'] = consulta('SELECT pieza, ancho_cm, alto_cm, cantidad, material FROM presupuestos_cortes WHERE presupuesto_id = ? ORDER BY orden, id', [$id])->fetchAll();
   $p['insumos'] = consulta('SELECT insumo, cantidad, costo_unitario, porcentaje FROM presupuestos_insumos WHERE presupuesto_id = ? ORDER BY orden, id', [$id])->fetchAll();
   salir(['presupuesto' => $p]);
@@ -57,8 +63,15 @@ function presupuesto_guardar() {
     'producto_id' => $producto,
     'url_foto' => texto($e, 'url_foto', 500, 'Foto'),
     'notas' => texto($e, 'notas', 2000, 'Notas'),
-    'multiplicador' => numero($e, 'multiplicador', 0.01, 999, 'Multiplicador') ?? fallar('Poné el multiplicador del precio (en el Excel, 2,2).'),
-    'precio_final' => numero($e, 'precio_final', 0, 999999999999, 'Precio final'),
+    'ancho_cm' => numero($e, 'ancho_cm', 0, 9999, 'Ancho'),
+    'alto_cm' => numero($e, 'alto_cm', 0, 9999, 'Alto'),
+    'profundidad_cm' => numero($e, 'profundidad_cm', 0, 9999, 'Profundidad'),
+    'texto_medidas' => texto($e, 'texto_medidas', 120, 'Medidas'),
+    'caracteristicas' => json_encode(array_values(array_filter(array_map(function ($s) { return trim((string)$s); }, (array)($e['caracteristicas'] ?? [])), 'strlen')), JSON_UNESCAPED_UNICODE),
+    'multiplicador' => numero($e, 'multiplicador', 0.01, 999, 'Multiplicador de contado') ?? fallar('Poné el multiplicador de contado (en el Excel, 2,2).'),
+    'multiplicador_lista' => numero($e, 'multiplicador_lista', 0.01, 999, 'Multiplicador de lista') ?? fallar('Poné el multiplicador de lista (2,3).'),
+    'precio_final' => numero($e, 'precio_final', 0, 999999999999, 'Precio final de contado'),
+    'precio_final_lista' => numero($e, 'precio_final_lista', 0, 999999999999, 'Precio final de lista'),
     'actualizado_por' => usuario()['id'],
   ];
 

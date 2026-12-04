@@ -34,7 +34,7 @@ function ventas_filas($donde = '1', $params = []) {
 
 function direccion_ver($id) {
   if (!$id) return null;
-  return consulta('SELECT d.id, d.calle, d.numero, d.piso, d.departamento, d.barrio, d.localidad_id, l.nombre AS localidad, pr.nombre AS provincia
+  return consulta('SELECT d.id, d.tipo, d.calle, d.numero, d.piso, d.departamento, d.barrio, d.localidad_id, l.nombre AS localidad, pr.nombre AS provincia
     FROM direcciones d JOIN localidades l ON l.id = d.localidad_id JOIN provincias pr ON pr.id = l.provincia_id WHERE d.id = ?', [$id])->fetch() ?: null;
 }
 
@@ -55,19 +55,19 @@ function venta_ver() {
   exigir('ventas.crear');
   $id = (int)($_GET['id'] ?? 0);
   $v = consulta("SELECT v.id, v.numero, v.codigo_seguimiento, v.cliente_id, v.vendedor_id, v.vendido_en, v.fecha_entrega, v.tipo_entrega, v.direccion_entrega_id,
-      v.estado, v.motivo_estado, v.subtotal, v.descuento, v.total, v.notas, v.entregado_en, v.cancelado_en,
+      v.estado, v.motivo_estado, v.subtotal, v.descuento_pct, v.descuento, v.total, v.notas, v.entregado_en, v.cancelado_en,
       TRIM(CONCAT_WS(' ', pv.nombre, pv.apellido)) AS vendedor, " . PAGADO_SQL . ' AS pagado, ' . FINANCIADO_SQL . " AS financiado
     FROM ventas v JOIN empleados ev ON ev.id = v.vendedor_id JOIN personas pv ON pv.id = ev.persona_id WHERE v.id = ?", [$id])->fetch();
   if (!$v) fallar('No existe esa venta.', 404);
   $v['cliente'] = cliente_datos($v['cliente_id']);
   $v['direccion_entrega'] = direccion_ver($v['direccion_entrega_id']);
-  $v['items'] = consulta('SELECT id, producto_id, presupuesto_id, codigo, nombre, descripcion, cantidad, precio_unitario, notas_taller, url_foto FROM ventas_items WHERE venta_id = ? ORDER BY id', [$id])->fetchAll();
+  $v['items'] = consulta('SELECT id, producto_id, presupuesto_id, codigo, nombre, descripcion, cantidad, precio_unitario, precio_lista, notas_taller, url_foto FROM ventas_items WHERE venta_id = ? ORDER BY id', [$id])->fetchAll();
   $adjuntos = consulta('SELECT a.venta_item_id, a.url FROM ventas_items_adjuntos a JOIN ventas_items i ON i.id = a.venta_item_id WHERE i.venta_id = ? ORDER BY a.id', [$id])->fetchAll();
   foreach ($v['items'] as &$i) $i['adjuntos'] = array_values(array_map(function ($a) { return $a['url']; }, array_filter($adjuntos, function ($a) use ($i) { return $a['venta_item_id'] === $i['id']; })));
   unset($i);
   $v['cobros'] = consulta("SELECT co.id, co.concepto, co.monto, co.recargo_pct, co.recargo_monto, co.total_cobrado, co.cuotas, co.monto_cuota, co.frecuencia_cuotas,
       co.fecha_primer_vencimiento, co.referencia, co.cobrado_en, co.anulado_en, co.motivo_anulacion,
-      m.nombre AS medio, m.tipo AS medio_tipo, cb.nombre AS cuenta, pn.nombre AS posnet, TRIM(CONCAT_WS(' ', pc.nombre, pc.apellido)) AS cobrado_por
+      m.nombre AS medio, m.tipo AS medio_tipo, co.medio_pago_id, cb.nombre AS cuenta, co.cuenta_bancaria_id, pn.nombre AS posnet, co.posnet_plan_id, TRIM(CONCAT_WS(' ', pc.nombre, pc.apellido)) AS cobrado_por
     FROM cobros co JOIN medios_pago m ON m.id = co.medio_pago_id
     LEFT JOIN cuentas_bancarias cb ON cb.id = co.cuenta_bancaria_id
     LEFT JOIN posnets_planes pp ON pp.id = co.posnet_plan_id LEFT JOIN posnets pn ON pn.id = pp.posnet_id
@@ -134,7 +134,20 @@ function fecha($datos, $clave, $nombre) {
   return $v;
 }
 
-/** Calle, número, piso, depto., barrio y localidad. null si viene vacía y no es obligatoria. */
+/** Busca una localidad por provincia + nombre; si no está, la agrega (y la provincia si hace falta). Devuelve el id.
+    ponytail: corre fuera de la transacción de la venta (venta_comun valida antes de abrirla); si la venta después falla
+    queda una localidad sin usar en el catálogo (inocua y reutilizable). Es idempotente por el UNIQUE (provincia, nombre). */
+function localidad_crear($nombre, $provincia) {
+  $prov = consulta('SELECT id FROM provincias WHERE nombre = ?', [$provincia])->fetchColumn();
+  if (!$prov) { consulta('INSERT INTO provincias (nombre) VALUES (?)', [$provincia]); $prov = (int)db()->lastInsertId(); }
+  $id = consulta('SELECT id FROM localidades WHERE provincia_id = ? AND nombre = ?', [$prov, $nombre])->fetchColumn();
+  if ($id) return (int)$id;
+  consulta('INSERT INTO localidades (provincia_id, nombre) VALUES (?, ?)', [$prov, $nombre]);
+  return (int)db()->lastInsertId();
+}
+
+/** Calle, número, piso, depto., barrio y localidad. null si viene vacía y no es obligatoria.
+    Si la localidad es "Otros" (localidad_id vacío + localidad_nueva), se agrega al catálogo y se usa su id. */
 function direccion_datos($d, $nombre, $obligatoria) {
   $r = [
     'calle' => texto($d, 'calle', 120, "$nombre, calle"),
@@ -144,8 +157,11 @@ function direccion_datos($d, $nombre, $obligatoria) {
     'barrio' => texto($d, 'barrio', 80, "$nombre, barrio"),
     'localidad_id' => (int)($d['localidad_id'] ?? 0) ?: null,
   ];
-  if (!$obligatoria && !array_filter($r)) return null;
+  $nueva = texto($d, 'localidad_nueva', 80, "$nombre, localidad");
+  if (!$obligatoria && !array_filter($r) && !$nueva) return null;
   if (!$r['calle']) fallar("$nombre: falta la calle.");
+  if (!$r['localidad_id'] && $nueva)
+    $r['localidad_id'] = localidad_crear($nueva, texto($d, 'provincia_nueva', 60, "$nombre, provincia") ?? fallar("$nombre: elegí la provincia de la localidad nueva."));
   if (!$r['localidad_id'] || !consulta('SELECT 1 FROM localidades WHERE id = ?', [$r['localidad_id']])->fetchColumn()) fallar("$nombre: elegí la localidad.");
   return $r;
 }
@@ -257,6 +273,7 @@ function venta_comun($e) {
       'descripcion' => texto($x, 'descripcion', 5000, "$n, descripción") ?? fallar("$n: falta la descripción."),
       'cantidad' => (int)$cantidad,
       'precio_unitario' => round(numero($x, 'precio_unitario', 0, 999999999999, "$n, precio") ?? fallar("$n: falta el precio."), 2),
+      'precio_lista' => empty($x['precio_lista']) ? 0 : 1,
       'notas_taller' => texto($x, 'notas_taller', 5000, "$n, notas para el taller"),
     ];
     // Solo lo que subió el formulario (subir con carpeta=ventas)
@@ -269,11 +286,22 @@ function venta_comun($e) {
   // Paso 4 · entrega
   $fecha_entrega = fecha($e, 'fecha_entrega', 'Fecha de entrega') ?? fallar('Poné la fecha de entrega prometida.');
   $tipo_entrega = in_array($e['tipo_entrega'] ?? '', ['envio', 'retiro'], true) ? $e['tipo_entrega'] : fallar('Elegí si es con envío o si retira en el showroom.');
+  $entrega_a = ($e['entrega_a'] ?? '') === 'comercial' ? 'comercial' : 'particular'; // a qué dirección va el envío
   $subtotal = round($subtotal, 2);
-  $descuento = round(numero($e, 'descuento', 0, $subtotal, 'Descuento') ?? 0, 2);
-  $total = round($subtotal - $descuento, 2);
+  // Descuento combinado: primero el porcentual sobre el subtotal y después el monto fijo
+  $descuento_pct = round(numero($e, 'descuento_pct', 0, 100, 'Descuento porcentual') ?? 0, 2);
+  $descuento = round(numero($e, 'descuento', 0, 999999999999, 'Descuento') ?? 0, 2);
+  $rebaja = round(round($subtotal * $descuento_pct / 100, 2) + $descuento, 2);
+  if ($rebaja > $subtotal) fallar('Los descuentos (' . plata($rebaja) . ') superan el subtotal (' . plata($subtotal) . ').');
+  $total = round($subtotal - $rebaja, 2);
   $notas = texto($e, 'notas', 5000, 'Notas de la venta');
-  return compact('c', 'vendedor', 'cliente_datos', 'items', 'fecha_entrega', 'tipo_entrega', 'subtotal', 'descuento', 'total', 'notas');
+  return compact('c', 'vendedor', 'cliente_datos', 'items', 'fecha_entrega', 'tipo_entrega', 'entrega_a', 'subtotal', 'descuento_pct', 'descuento', 'total', 'notas');
+}
+
+/** La dirección a la que va el envío: la del hogar (particular) o la del comercio, según entrega_a. null si retira o si no hay dirección comercial. */
+function direccion_entrega($d, $cliente) {
+  if ($d['tipo_entrega'] !== 'envio') return null;
+  return $d['entrega_a'] === 'comercial' && !empty($cliente['comercio_direccion_id']) ? $cliente['comercio_direccion_id'] : $cliente['direccion_id'];
 }
 
 /** Inserta los muebles de la venta y sus adjuntos. La foto es la del presupuesto o, si no tiene, la del modelo del catálogo. */
@@ -286,6 +314,28 @@ function venta_items_insertar($venta, $items) {
     $item = (int)db()->lastInsertId();
     foreach ($x['adjuntos'] as $url) consulta('INSERT INTO ventas_items_adjuntos (venta_item_id, url, subido_por) VALUES (?, ?, ?)', [$item, $url, usuario()['id']]);
   }
+}
+
+/** El cobro del crédito de la casa (la financiación en cuotas) a partir del saldo a financiar ($resto) y los datos del formulario.
+    El recargo es un % sobre el saldo: el cliente paga el saldo + el recargo en cuotas (el saldo cuenta como pagado, la deuda la siguen ellos). */
+function credito_datos($k, $resto) {
+  $cuotas = numero($k, 'cuotas', 1, 999, 'Cantidad de cuotas') ?? fallar('Poné la cantidad de cuotas.');
+  if ($cuotas != (int)$cuotas) fallar('La cantidad de cuotas va sin decimales.');
+  $frecuencia = (string)($k['frecuencia_cuotas'] ?? '');
+  if ($frecuencia !== '' && !in_array($frecuencia, ['semanal', 'quincenal', 'mensual'], true)) fallar('Elegí si las cuotas son semanales, quincenales o mensuales.');
+  $recargo_pct = round(numero($k, 'recargo_pct', 0, 100, 'Recargo de la financiación') ?? 0, 2);
+  $recargo_monto = round($resto * $recargo_pct / 100, 2);
+  $total_credito = round($resto + $recargo_monto, 2);
+  return [
+    'medio_pago_id' => consulta("SELECT id FROM medios_pago WHERE tipo = 'credito_casa' AND activo = 1 ORDER BY orden LIMIT 1")->fetchColumn() ?: fallar('El crédito de la casa no está activo en los medios de pago.'),
+    'monto' => $resto, 'recargo_pct' => $recargo_pct, 'recargo_monto' => $recargo_monto, 'total_cobrado' => $total_credito, 'posnet_plan_id' => null,
+    'cuotas' => (int)$cuotas,
+    'monto_cuota' => round(numero($k, 'monto_cuota', 0.01, 999999999999, 'Valor de cada cuota') ?? ceil($total_credito / $cuotas), 2),
+    'frecuencia_cuotas' => $frecuencia ?: null,
+    'fecha_primer_vencimiento' => fecha($k, 'fecha_primer_vencimiento', 'Fecha de inicio') ?? fallar('Poné cuándo vence la primera cuota.'),
+    'cuenta_bancaria_id' => null,
+    'referencia' => texto($k, 'referencia', 60, 'Crédito Nº'),
+  ];
 }
 
 /** La venta completa del formulario (ver VentaGuardar en lib/tipos.ts). Todo en una transacción: cliente, venta, muebles, cobros e historial. */
@@ -302,23 +352,9 @@ function venta_guardar() {
   if ($pagado > $d['total']) fallar('El anticipo (' . plata($pagado) . ') supera el total de la venta (' . plata($d['total']) . ').');
   $credito = null;
   if (!empty($e['credito'])) {
-    $k = (array)$e['credito'];
     $resto = round($d['total'] - $pagado, 2);
     if ($resto <= 0) fallar('No queda saldo para financiar: el anticipo cubre el total.');
-    $cuotas = numero($k, 'cuotas', 1, 999, 'Cantidad de cuotas') ?? fallar('Poné la cantidad de cuotas.');
-    if ($cuotas != (int)$cuotas) fallar('La cantidad de cuotas va sin decimales.');
-    $frecuencia = (string)($k['frecuencia_cuotas'] ?? '');
-    if ($frecuencia !== '' && !in_array($frecuencia, ['semanal', 'quincenal', 'mensual'], true)) fallar('Elegí si las cuotas son semanales, quincenales o mensuales.');
-    $credito = [
-      'medio_pago_id' => consulta("SELECT id FROM medios_pago WHERE tipo = 'credito_casa' AND activo = 1 ORDER BY orden LIMIT 1")->fetchColumn() ?: fallar('El crédito de la casa no está activo en los medios de pago.'),
-      'monto' => $resto, 'recargo_pct' => 0, 'recargo_monto' => 0, 'total_cobrado' => $resto, 'posnet_plan_id' => null,
-      'cuotas' => (int)$cuotas,
-      'monto_cuota' => round(numero($k, 'monto_cuota', 0.01, 999999999999, 'Valor de cada cuota') ?? ceil($resto / $cuotas), 2),
-      'frecuencia_cuotas' => $frecuencia ?: null,
-      'fecha_primer_vencimiento' => fecha($k, 'fecha_primer_vencimiento', 'Fecha de inicio') ?? fallar('Poné cuándo vence la primera cuota.'),
-      'cuenta_bancaria_id' => null,
-      'referencia' => texto($k, 'referencia', 60, 'Crédito Nº'),
-    ];
+    $credito = credito_datos((array)$e['credito'], $resto);
   }
 
   // El número es el último + 1 en el mismo INSERT: si otra venta se guarda a la vez (1062 o 1213), se vuelve a intentar todo
@@ -326,9 +362,10 @@ function venta_guardar() {
     try {
       db()->beginTransaction();
       $cliente = cliente_guardar((int)($d['c']['id'] ?? 0), $d['cliente_datos']);
-      consulta('INSERT INTO ventas (numero, cliente_id, vendedor_id, creado_por, fecha_entrega, tipo_entrega, direccion_entrega_id, subtotal, descuento, total, notas)
-        SELECT IFNULL(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ventas',
-        [$cliente['id'], $d['vendedor'], usuario()['id'], $d['fecha_entrega'], $d['tipo_entrega'], $d['tipo_entrega'] === 'envio' ? $cliente['direccion_id'] : null, $d['subtotal'], $d['descuento'], $d['total'], $d['notas']]);
+      $dir_entrega = direccion_entrega($d, $cliente);
+      consulta('INSERT INTO ventas (numero, cliente_id, vendedor_id, creado_por, fecha_entrega, tipo_entrega, direccion_entrega_id, subtotal, descuento_pct, descuento, total, notas)
+        SELECT IFNULL(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ventas',
+        [$cliente['id'], $d['vendedor'], usuario()['id'], $d['fecha_entrega'], $d['tipo_entrega'], $dir_entrega, $d['subtotal'], $d['descuento_pct'], $d['descuento'], $d['total'], $d['notas']]);
       $venta = (int)db()->lastInsertId();
       venta_items_insertar($venta, $d['items']);
       foreach ($pagos as $p) cobro_insertar($venta, $pagado == $d['total'] && count($pagos) === 1 ? 'pago_total' : 'anticipo', $p, $d['vendedor']);
@@ -344,23 +381,59 @@ function venta_guardar() {
   }
 }
 
-/** {id, ...} (VentaEditar en lib/tipos.ts): edita una venta ya creada (Plan B). No toca los cobros: el saldo se recalcula contra el
-    nuevo total y los pagos se corrigen desde la pestaña Pagos. Permite reasignar la venta a otro cliente. Mantiene número y fecha. */
+/** {id, ...} (VentaEditar en lib/tipos.ts): edita una venta ya creada (Plan B). Permite reasignar la venta a otro cliente y edita los
+    anticipos y la financiación (crédito de la casa). Mantiene número y fecha. Los pagos del saldo hechos después (pestaña Pagos) no se tocan.
+    Caja: los anticipos se reemplazan (anular + reinsertar) solo si cambiaron; si un anticipo en efectivo ya entró a una caja CERRADA, no se
+    puede mover acá (descuadraría esa caja): se corrige desde Pagos. El crédito de la casa no usa la caja, así que es seguro reemplazarlo siempre. */
 function venta_editar() {
   exigir('ventas.anular');
   $e = entrada();
   $id = (int)($e['id'] ?? 0);
-  $v = consulta('SELECT v.id, v.numero, v.estado, ' . PAGADO_SQL . ' AS pagado FROM ventas v WHERE v.id = ?', [$id])->fetch() ?: fallar('No existe esa venta.', 404);
+  $v = consulta('SELECT v.id, v.numero, v.estado, v.vendedor_id, ' . PAGADO_SQL . ' AS pagado FROM ventas v WHERE v.id = ?', [$id])->fetch() ?: fallar('No existe esa venta.', 404);
   if (in_array($v['estado'], ['cancelada', 'eliminada'], true)) fallar('No se puede editar una venta ' . $v['estado'] . '.');
   $d = venta_comun($e);
-  if ($d['total'] < round($v['pagado'], 2)) fallar('El total (' . plata($d['total']) . ') quedaría por debajo de lo ya cobrado (' . plata($v['pagado']) . '). Ajustá o anulá los cobros en Pagos antes de bajar el total.');
+
+  // Cobros actuales: los anticipos (editables acá), la financiación (editable) y lo demás (pagos del saldo hechos en Pagos, intactos).
+  $anticipos_viejos = consulta("SELECT co.id, co.medio_pago_id, co.monto, co.posnet_plan_id, co.cuenta_bancaria_id FROM cobros co
+    WHERE co.venta_id = ? AND co.anulado_en IS NULL AND co.concepto IN ('sena', 'anticipo', 'pago_total')", [$id])->fetchAll();
+  $credito_viejo = consulta("SELECT co.id, co.monto FROM cobros co JOIN medios_pago m ON m.id = co.medio_pago_id WHERE co.venta_id = ? AND m.tipo = 'credito_casa' AND co.anulado_en IS NULL ORDER BY co.id DESC LIMIT 1", [$id])->fetch();
+  $otros = round((float)$v['pagado'] - array_sum(array_column($anticipos_viejos, 'monto')) - ($credito_viejo ? (float)$credito_viejo['monto'] : 0), 2); // pagos del saldo, no se tocan
+
+  // Anticipos nuevos del formulario y si cambiaron respecto de los actuales (lo que controla el vendedor: medio, monto, plan, cuenta)
+  $pagos = [];
+  foreach ((array)($e['pagos'] ?? []) as $i => $p) $pagos[] = cobro_datos($p, 'Anticipo ' . ($i + 1));
+  $pagado_nuevo = round(array_sum(array_column($pagos, 'monto')), 2);
+  $firma = function ($c) { return $c['medio_pago_id'] . '|' . number_format((float)$c['monto'], 2, '.', '') . '|' . ((int)$c['posnet_plan_id']) . '|' . ((int)$c['cuenta_bancaria_id']); };
+  $antes = array_map($firma, $anticipos_viejos); sort($antes);
+  $ahora = array_map($firma, $pagos); sort($ahora);
+  $cambian = $antes != $ahora;
+  if ($cambian && consulta("SELECT 1 FROM caja_movimientos cm JOIN caja_sesiones s ON s.id = cm.caja_sesion_id JOIN cobros co ON co.id = cm.cobro_id
+    WHERE co.venta_id = ? AND co.anulado_en IS NULL AND co.concepto IN ('sena', 'anticipo', 'pago_total') AND s.cerrada_en IS NOT NULL LIMIT 1", [$id])->fetchColumn())
+    fallar('Un anticipo en efectivo ya entró a una caja cerrada: para cambiarlo, anulá y volvé a cobrar desde la pestaña Pagos de la venta (así la caja cuadra).', 409);
+
+  $pagado_fijo = round(($cambian ? $pagado_nuevo : array_sum(array_column($anticipos_viejos, 'monto'))) + $otros, 2); // lo que quedará cobrado sin la financiación
+  if ($d['total'] < $pagado_fijo) fallar('El total (' . plata($d['total']) . ') quedaría por debajo de lo ya cobrado (' . plata($pagado_fijo) . '). Ajustá los pagos.');
+  $credito = null;
+  if (!empty($e['credito'])) {
+    $resto = round($d['total'] - $pagado_fijo, 2);
+    if ($resto <= 0) fallar('No queda saldo para financiar: los pagos cubren el total.');
+    $credito = credito_datos((array)$e['credito'], $resto);
+  }
   db()->beginTransaction();
   $cliente = cliente_guardar((int)($d['c']['id'] ?? 0), $d['cliente_datos']);
-  consulta('UPDATE ventas SET cliente_id = ?, vendedor_id = ?, fecha_entrega = ?, tipo_entrega = ?, direccion_entrega_id = ?, subtotal = ?, descuento = ?, total = ?, notas = ? WHERE id = ?',
-    [$cliente['id'], $d['vendedor'], $d['fecha_entrega'], $d['tipo_entrega'], $d['tipo_entrega'] === 'envio' ? $cliente['direccion_id'] : null, $d['subtotal'], $d['descuento'], $d['total'], $d['notas'], $id]);
+  consulta('UPDATE ventas SET cliente_id = ?, vendedor_id = ?, fecha_entrega = ?, tipo_entrega = ?, direccion_entrega_id = ?, subtotal = ?, descuento_pct = ?, descuento = ?, total = ?, notas = ? WHERE id = ?',
+    [$cliente['id'], $d['vendedor'], $d['fecha_entrega'], $d['tipo_entrega'], direccion_entrega($d, $cliente), $d['subtotal'], $d['descuento_pct'], $d['descuento'], $d['total'], $d['notas'], $id]);
   // ponytail: borra y reinserta los muebles; el taller (etapas de cada mueble) no está hecho, así que no hay progreso que perder. Si se construye, pasar a un update por id.
   consulta('DELETE FROM ventas_items WHERE venta_id = ?', [$id]);
   venta_items_insertar($id, $d['items']);
+  // Anticipos: solo si cambiaron (si no, no se tocan, para no mover plata de caja). Anular los viejos e insertar los nuevos (la caja los acomoda sola).
+  if ($cambian) {
+    foreach ($anticipos_viejos as $a) consulta('UPDATE cobros SET anulado_en = NOW(), anulado_por = ?, motivo_anulacion = ? WHERE id = ?', [usuario()['id'], 'Anticipo editado', (int)$a['id']]);
+    foreach ($pagos as $p) cobro_insertar($id, $pagado_nuevo == $d['total'] && count($pagos) === 1 ? 'pago_total' : 'anticipo', $p, $d['vendedor']);
+  }
+  // Financiación: se anula la vieja (si había) y se inserta la nueva. El crédito de la casa no usa la caja, así que es seguro acá.
+  if ($credito_viejo) consulta('UPDATE cobros SET anulado_en = NOW(), anulado_por = ?, motivo_anulacion = ? WHERE id = ?', [usuario()['id'], 'Financiación editada', (int)$credito_viejo['id']]);
+  if ($credito) cobro_insertar($id, 'saldo', $credito, $d['vendedor']);
   historial($id, 'Venta editada');
   db()->commit();
   salir(['id' => $id, 'numero' => (int)$v['numero']]);
@@ -436,6 +509,7 @@ function cliente_guardar($cliente_id, $d) {
     $id = (int)db()->lastInsertId();
   }
 
+  $comercio_direccion_id = null;
   if ($comercio) {
     $m = consulta('SELECT id, direccion_id FROM clientes_comercios WHERE cliente_id = ? ORDER BY id LIMIT 1', [$id])->fetch();
     $dir = null;
@@ -449,10 +523,11 @@ function cliente_guardar($cliente_id, $d) {
         $dir = (int)db()->lastInsertId();
       }
     }
+    $comercio_direccion_id = $dir;
     if ($m) consulta('UPDATE clientes_comercios SET nombre_comercio = ?, rubro = ?, direccion_id = ? WHERE id = ?', [$comercio['nombre_comercio'], $comercio['rubro'], $dir, $m['id']]);
     else consulta('INSERT INTO clientes_comercios (cliente_id, nombre_comercio, rubro, direccion_id) VALUES (?, ?, ?, ?)', [$id, $comercio['nombre_comercio'], $comercio['rubro'], $dir]);
   }
-  return ['id' => (int)$id, 'direccion_id' => $direccion_id];
+  return ['id' => (int)$id, 'direccion_id' => $direccion_id, 'comercio_direccion_id' => $comercio_direccion_id];
 }
 
 /* ---------- después de la venta ---------- */

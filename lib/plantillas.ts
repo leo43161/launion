@@ -20,7 +20,9 @@ export const VARIABLES = [
   { clave: "ancho", texto: "El ancho (el frente)", ejemplo: "110 cm", en: MUEBLE },
   { clave: "alto", texto: "El alto", ejemplo: "80 cm", en: MUEBLE },
   { clave: "profundidad", texto: "La profundidad", ejemplo: "40 cm", en: MUEBLE },
-  { clave: "precio", texto: "El precio: en el Catálogo el del local o, si no, el de la web; el final en Presupuestos", ejemplo: "$ 529.999", en: MUEBLE },
+  { clave: "precio", texto: "El precio: en el Catálogo el del local o, si no, el de la web; el de contado en Presupuestos", ejemplo: "$ 529.999", en: MUEBLE },
+  { clave: "precio_contado", texto: "El precio de contado del presupuesto", ejemplo: "$ 529.999", en: ["presupuesto"] },
+  { clave: "precio_lista", texto: "El precio de lista del presupuesto", ejemplo: "$ 549.999", en: ["presupuesto"] },
   { clave: "precio_local", texto: "El precio del local", ejemplo: "$ 499.999", en: ["modelo"] },
   { clave: "codigo", texto: "El código del modelo", ejemplo: "05-147-0115", en: MUEBLE },
   { clave: "tipo", texto: "El tipo de mueble", ejemplo: "Maquilladores", en: MUEBLE },
@@ -41,10 +43,10 @@ export type Clave = (typeof VARIABLES)[number]["clave"];
 export type Valores = Partial<Record<Clave, string | readonly string[] | null>>; // lista: las características
 
 const CLAVES = new Set<string>(VARIABLES.map((v) => v.clave));
-const PLATA = new Set(["precio", "precio_local", "total", "saldo"]); // las que aceptan cuentas
+const PLATA = new Set(["precio", "precio_contado", "precio_lista", "precio_local", "total", "saldo"]); // las que aceptan cuentas
 // El precio del mueble: si el modelo/presupuesto no lo tiene, el renglón se deja en blanco para escribirlo a mano en vez de
 // sacarlo (así los planes de pago no desaparecen). total y saldo no: vacío = nada que cobrar, y ese renglón sí se saca.
-const PRECIO = new Set(["precio", "precio_local"]);
+const PRECIO = new Set(["precio", "precio_contado", "precio_lista", "precio_local"]);
 export const EJEMPLO: Valores = Object.fromEntries(VARIABLES.map((v) => [v.clave, v.ejemplo]));
 
 // {clave} o {clave +25% /6}: la clave (en minúsculas o en mayúsculas) y las cuentas

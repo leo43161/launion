@@ -66,6 +66,10 @@ assert.equal(armarMensaje("✨ {NOMBRE}\n\n💳 3 cuotas: {precio +19% /3}", { n
 assert.equal(armarMensaje("✨ {NOMBRE}\n\nTe queda por pagar {saldo}", { nombre: "Cómoda", saldo: null }), "✨ CÓMODA");
 assert.equal(armarMensaje("✨ {NOMBRE}\n\n💳 3 cuotas: {precio +19% /3}", { nombre: "Cómoda", precio: "Desde $ 500.000" }), "✨ CÓMODA");
 assert.equal(armarMensaje("{codigo 50%} {precio +x}", { codigo: "05-147", precio: "$ 1" }), "05-147 {precio +x}"); // sin cuentas o mal escritas
+// El precio de contado y el de lista del presupuesto hacen cuentas igual que {precio}, y sin precio quedan en blanco (no se sacan)
+assert.equal(armarMensaje("Contado {precio_contado} · Lista {precio_lista}", { precio_contado: "$ 529.999", precio_lista: "$ 549.999" }), "Contado $ 529.999 · Lista $ 549.999");
+assert.equal(armarMensaje("{precio_lista +19% /3}", { precio_lista: "$ 529.999" }), "$ 210.233");
+assert.equal(armarMensaje("6 cuotas: {precio_contado +25% /6}", { precio_contado: null }), "6 cuotas: ");
 
 // Dónde sale cada plantilla: donde se completan todas sus variables
 assert.equal(sirve(texto, "modelo"), true);
@@ -73,6 +77,8 @@ assert.equal(sirve(texto, "presupuesto"), true);
 assert.equal(sirve(texto, "venta"), false);
 assert.equal(sirve("{NOMBRE} {precio +25% /6} ✔️ {caracteristicas}", "presupuesto"), true);
 assert.equal(sirve("{precio_local}", "presupuesto"), false);
+assert.equal(sirve("Contado {precio_contado} · Lista {precio_lista}", "presupuesto"), true);
+assert.equal(sirve("{precio_lista}", "modelo"), false); // contado y lista son solo de Presupuestos
 const saldo = "Hola {cliente}, tu compra {venta} se entrega el {entrega}.\nTe queda por pagar {saldo}.\n{vendedor}";
 assert.equal(sirve(saldo, "venta"), true);
 assert.equal(sirve(saldo, "cliente"), false); // {venta} y {entrega} no están en Clientes

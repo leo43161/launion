@@ -41,17 +41,22 @@ function precios_modelos() {
   salir(['cambiados' => $n]);
 }
 
-/** {ids, porcentaje, redondear}. El que no tenía precio final queda con el calculado (costo × multiplicador) × el porcentaje. */
+/** {ids, porcentaje, redondear}. Sube los dos precios finales (contado y lista). El que no tenía queda con el calculado (costo × su multiplicador) × el porcentaje. */
 function precios_presupuestos() {
   exigir('catalogo.editar');
   [, $ids, $factor, $redondear] = precios_pedido();
-  $filas = consulta('SELECT p.id, COALESCE(p.precio_final, ROUND(' . COSTO_SQL . ' * p.multiplicador, 2)) AS precio
+  $filas = consulta('SELECT p.id,
+      COALESCE(p.precio_final, ROUND(' . COSTO_SQL . ' * p.multiplicador, 2)) AS precio,
+      COALESCE(p.precio_final_lista, ROUND(' . COSTO_SQL . ' * p.multiplicador_lista, 2)) AS precio_lista
     FROM presupuestos p WHERE p.id IN (' . implode(',', $ids) . ')')->fetchAll();
   $n = 0;
   db()->beginTransaction();
   foreach ($filas as $x) {
-    if ((float)$x['precio'] <= 0) continue; // sin insumos: no hay precio que subir
-    consulta('UPDATE presupuestos SET precio_final = ?, actualizado_por = ? WHERE id = ?', [precio_subido($x['precio'], $factor, $redondear), usuario()['id'], $x['id']]);
+    if ((float)$x['precio'] <= 0 && (float)$x['precio_lista'] <= 0) continue; // sin insumos y sin precio a mano: no hay nada que subir
+    consulta('UPDATE presupuestos SET precio_final = ?, precio_final_lista = ?, actualizado_por = ? WHERE id = ?', [
+      (float)$x['precio'] > 0 ? precio_subido($x['precio'], $factor, $redondear) : null,
+      (float)$x['precio_lista'] > 0 ? precio_subido($x['precio_lista'], $factor, $redondear) : null,
+      usuario()['id'], $x['id']]);
     $n++;
   }
   db()->commit();

@@ -9,7 +9,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { api, media } from "@/lib/api";
 import { ars, dec, fecha, norm, numeroVenta, telefonoLindo } from "@/lib/formato";
-import { CONCEPTO, ESTADO_CIVIL, FRECUENCIA, saldo } from "@/lib/ventas";
+import { CONCEPTO, ESTADO_CIVIL, FRECUENCIA, direccionTexto, entregaDonde, saldo } from "@/lib/ventas";
 import type { Direccion, Presupuesto, Venta } from "@/lib/tipos";
 import { Icono, Logo } from "@/components/Icono";
 
@@ -62,6 +62,9 @@ function Ficha({ v }: { v: Venta }) {
   const cobros = v.cobros.filter((x) => !x.anulado_en);
   const anticipo = cobros.filter((x) => x.concepto === "anticipo" || x.concepto === "pago_total" || x.concepto === "sena");
   const credito = cobros.find((x) => x.medio_tipo === "credito_casa");
+  // Lo que se paga en cuotas: el crédito de la casa y las tarjetas con recargo o en más de una cuota. Se detalla en Financiación.
+  const financiados = cobros.filter((x) => x.medio_tipo === "credito_casa"
+    || ((x.medio_tipo === "tarjeta_credito" || x.medio_tipo === "tarjeta_debito") && (Number(x.recargo_monto) > 0 || (x.cuotas ?? 0) > 1)));
   return (
     <article className="print-page ficha">
       <header className="wo-head">
@@ -98,23 +101,49 @@ function Ficha({ v }: { v: Venta }) {
       <table>
         <thead><tr><th>Código</th><th>Descripción</th><th className="num">Cant.</th><th className="num">Precio</th><th className="num">Subtotal</th></tr></thead>
         <tbody>
-          {v.items.map((x) => <tr key={x.id}><td>{x.codigo}</td><td><b>{x.nombre}</b>{x.descripcion && <div>{x.descripcion}</div>}</td><td className="num">{x.cantidad}</td><td className="num">{ars(x.precio_unitario)}</td><td className="num">{ars(x.cantidad * Number(x.precio_unitario))}</td></tr>)}
+          {v.items.map((x) => <tr key={x.id}><td>{x.codigo}</td><td><b>{x.nombre}</b>{x.descripcion && <div>{x.descripcion}</div>}</td><td className="num">{x.cantidad}</td><td className="num">{ars(x.precio_unitario)}<div style={{ fontSize: 10, color: "#555" }}>{x.precio_lista ? "precio de lista" : "precio de contado"}</div></td><td className="num">{ars(x.cantidad * Number(x.precio_unitario))}</td></tr>)}
+          {(Number(v.descuento_pct) > 0 || Number(v.descuento) > 0) && <tr><td colSpan={4} className="num">Subtotal</td><td className="num">{ars(v.subtotal)}</td></tr>}
+          {Number(v.descuento_pct) > 0 && <tr><td colSpan={4} className="num">Descuento {dec(v.descuento_pct)} %</td><td className="num">− {ars(Math.round(Number(v.subtotal) * Number(v.descuento_pct)) / 100)}</td></tr>}
           {Number(v.descuento) > 0 && <tr><td colSpan={4} className="num">Descuento</td><td className="num">− {ars(v.descuento)}</td></tr>}
           <tr><td colSpan={4} className="num"><b>Total</b></td><td className="num"><b>{ars(v.total)}</b></td></tr>
         </tbody>
       </table>
 
+      {financiados.length > 0 && (
+        <>
+          <h2>Financiación</h2>
+          {financiados.map((x) => {
+            const tarjeta = x.medio_tipo !== "credito_casa";
+            return (
+              <div key={x.id} className="datos" style={{ marginBottom: 6 }}>
+                <D t="Forma de pago" ancho>{tarjeta ? `Tarjeta — ${x.medio}` : "Crédito de la casa"}</D>
+                {Number(x.recargo_monto) > 0 && <>
+                  <D t="Precio sin recargo">{ars(x.monto)}</D>
+                  <D t={`${tarjeta ? "Recargo por tarjeta" : "Recargo por financiación"} (${dec(x.recargo_pct)} %)`}>+ {ars(x.recargo_monto)}</D>
+                </>}
+                <D t={tarjeta ? "Total con tarjeta" : "Total financiado"} ancho><b>{ars(x.total_cobrado)}</b></D>
+                <D t="Cantidad de cuotas">{x.cuotas}</D>
+                <D t="Valor de cada cuota">{x.monto_cuota != null ? ars(x.monto_cuota) : null}</D>
+                {tarjeta
+                  ? <D t="Cuándo se pagan" ancho>En el resumen mensual de tu tarjeta</D>
+                  : <>
+                      <D t="Frecuencia">{x.frecuencia_cuotas ? FRECUENCIA[x.frecuencia_cuotas] : null}</D>
+                      <D t="Primer vencimiento">{x.fecha_primer_vencimiento ? fecha(x.fecha_primer_vencimiento) : null}</D>
+                      <D t="Crédito Nº">{x.referencia}</D>
+                    </>}
+              </div>
+            );
+          })}
+        </>
+      )}
+
       <h2>Plan de pago</h2>
       <div className="datos">
         <D t="Anticipo" ancho>{anticipo.map((x) => `${ars(x.monto)} (${x.medio}${x.cuotas && x.cuotas > 1 ? `, ${x.cuotas} cuotas` : ""}${Number(x.recargo_monto) > 0 ? `, cobrado ${ars(x.total_cobrado)} con recargo` : ""})`).join(" + ")}</D>
-        <D t="Cantidad de cuotas">{credito?.cuotas}</D>
-        <D t="Valor de cada cuota">{credito?.monto_cuota && ars(credito.monto_cuota)}</D>
-        <D t="Tipo">{credito?.frecuencia_cuotas && FRECUENCIA[credito.frecuencia_cuotas]}</D>
-        <D t="Fecha de inicio">{credito?.fecha_primer_vencimiento && fecha(credito.fecha_primer_vencimiento)}</D>
-        <D t="Crédito Nº">{credito?.referencia}</D>
         <D t="Saldo">{v.estado === "cancelada" ? "Venta cancelada" : ars(saldo(v))}</D>
         <D t="Entrega prometida">{fecha(v.fecha_entrega)}</D>
         <D t="Entrega">{v.tipo_entrega === "retiro" ? "Retira en el showroom" : "Envío e instalación"}</D>
+        {v.tipo_entrega === "envio" && v.direccion_entrega && <D t="Dirección de entrega" ancho>{entregaDonde(v.direccion_entrega)}: {direccionTexto(v.direccion_entrega)}</D>}
         {cobros.some((x) => !anticipo.includes(x) && x !== credito) && <D t="Otros pagos" ancho>{cobros.filter((x) => !anticipo.includes(x) && x !== credito).map((x) => `${fecha(x.cobrado_en)}: ${ars(x.monto)} (${CONCEPTO[x.concepto].toLowerCase()}, ${x.medio})`).join(" · ")}</D>}
         {v.notas && <D t="Notas" ancho>{v.notas}</D>}
       </div>
@@ -142,6 +171,7 @@ function Taller({ v, presus }: { v: Venta; presus: Record<number, Presupuesto> }
                 <h1 style={{ fontSize: 20, margin: "0 0 6px" }}>{item.cantidad > 1 && `${item.cantidad}× `}{item.nombre}</h1>
                 {item.codigo && <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Código:</span><b>{item.codigo}</b></div>}
                 <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Entrega:</span><b>{fecha(v.fecha_entrega)}</b></div>
+                <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Envío:</span><b>{v.tipo_entrega === "retiro" ? "Retira en el showroom" : v.direccion_entrega ? `${entregaDonde(v.direccion_entrega)} · ${direccionTexto(v.direccion_entrega)}` : "Envío e instalación"}</b></div>
               </div>
               {foto && <img src={foto} alt="" style={{ width: 150, maxHeight: 150, objectFit: "contain", border: "1px solid #ccc", borderRadius: 6 }} />}
             </header>

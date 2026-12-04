@@ -44,13 +44,19 @@ export function valoresModelo(p: Producto, categorias: Categoria[]): Valores {
   };
 }
 
-/** Las de un presupuesto: su nombre, su precio (el final, o costo × multiplicador) y su foto; lo demás, del modelo vinculado. */
+/** Las de un presupuesto: su nombre, su precio (el final, o costo × multiplicador) y su foto. Las medidas y las características
+ *  son las propias del presupuesto; si no las cargó, caen a las del modelo vinculado (igual que el código y el tipo). */
 export async function valoresPresupuesto(p: PresupuestoFila): Promise<Valores> {
   const modelo = p.producto_id ? (await api("producto", { query: { id: String(p.producto_id) } })).producto : null;
+  const med = medidas({ ancho_cm: p.ancho_cm, alto_cm: p.alto_cm, profundidad_cm: p.profundidad_cm, diametro_cm: null, texto_medidas: p.texto_medidas });
   return {
     ...(modelo && valoresModelo(modelo, [])),
     nombre: p.nombre,
+    ...(med ? { medidas: med, ancho: cm(p.ancho_cm), alto: cm(p.alto_cm), profundidad: cm(p.profundidad_cm) } : {}), // las propias pisan al modelo
+    ...(p.caracteristicas.length ? { caracteristicas: p.caracteristicas } : {}),
     precio: ars(p.precio_final ?? precioPresupuesto(p.costo, p.multiplicador)),
+    precio_contado: ars(p.precio_final ?? precioPresupuesto(p.costo, p.multiplicador)),
+    precio_lista: ars(p.precio_final_lista ?? precioPresupuesto(p.costo, p.multiplicador_lista)),
     precio_local: null,
     foto: p.foto ? linkFoto(p.foto) : null,
   };

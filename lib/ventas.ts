@@ -20,11 +20,26 @@ export function detalleCobro(c: Cobro): string {
 }
 
 /** "Laprida 980, piso 4 B · Barrio Norte · San Miguel de Tucumán" */
-export function direccionTexto(d: Omit<Direccion, "id" | "localidad_id" | "provincia"> | null): string {
+export function direccionTexto(d: Omit<Direccion, "id" | "tipo" | "localidad_id" | "provincia"> | null): string {
   if (!d) return "";
   const piso = [d.piso && `piso ${d.piso}`, d.departamento].filter(Boolean).join(" ");
   return [[`${d.calle} ${d.numero ?? ""}`.trim(), piso].filter(Boolean).join(", "), d.barrio, d.localidad].filter(Boolean).join(" · ");
 }
+
+/** "Hogar" o "Comercio" según el tipo de la dirección de entrega (la del hogar es 'particular'). */
+export const entregaDonde = (d: Direccion | null): string => (d?.tipo === "comercial" ? "Comercio" : "Hogar");
+
+/** Los planes de financiación que propone la casa, con el recargo % según la cantidad de cuotas. Son el valor que se sugiere:
+ *  el vendedor puede cambiar el % en cada venta. Semanal = crédito de la casa en semanas; Tarjeta = en cuotas con recargo. */
+export const PLANES_FINANCIACION: { tipo: "semanal" | "tarjeta"; cuotas: number; recargo_pct: number; frecuencia: Frecuencia }[] = [
+  { tipo: "semanal", cuotas: 6, recargo_pct: 25, frecuencia: "semanal" },
+  { tipo: "semanal", cuotas: 10, recargo_pct: 40, frecuencia: "semanal" },
+  { tipo: "semanal", cuotas: 14, recargo_pct: 65, frecuencia: "semanal" },
+  { tipo: "tarjeta", cuotas: 3, recargo_pct: 19, frecuencia: "mensual" },
+  { tipo: "tarjeta", cuotas: 6, recargo_pct: 30, frecuencia: "mensual" },
+  { tipo: "tarjeta", cuotas: 9, recargo_pct: 41, frecuencia: "mensual" },
+  { tipo: "tarjeta", cuotas: 12, recargo_pct: 55, frecuencia: "mensual" },
+];
 
 export const saldo = (v: { total: Monto | number; pagado: Monto | number }): number => Math.round((Number(v.total) - Number(v.pagado)) * 100) / 100;
 

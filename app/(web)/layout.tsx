@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { SinDescarga } from "@/components/web/SinDescarga";
 import "./web.css";
 
 // Vista previa al compartir. Sin og:url ni canonical a propósito: el link de vendedor (/pilar…) tiene que seguir siendo /pilar.
@@ -25,6 +26,7 @@ export default function LayoutWeb({ children }: { children: ReactNode }) {
       <script dangerouslySetInnerHTML={{ __html: TEMA }} />
       <script async src="https://www.googletagmanager.com/gtag/js?id=G-SFSL5MTP1F" />
       <script dangerouslySetInnerHTML={{ __html: GA }} />
+      <SinDescarga />
       {children}
     </>
   );

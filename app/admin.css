@@ -573,3 +573,33 @@ a.li:hover { background: var(--surface-2); }
   .lineas.insumos .ln { grid-template-columns: 64px minmax(0, 1fr) minmax(0, .8fr) 38px; grid-template-areas: "n n n x" "c u t t" "p f f f"; }
   .lineas.cortes .ln { grid-template-columns: repeat(3, minmax(0, 1fr)) 38px; grid-template-areas: "p p m x" "a h c s"; }
 }
+
+/* ---------- Venta · paso "Entrega y plan de pago" ---------- */
+.paso-pago { gap: 20px; }
+.paso-pago > h2 { font-size: 22px; }
+.paso-pago .field > span, .paso-pago .label { font-size: 14.5px; }
+.paso-pago .input, .paso-pago .select, .paso-pago .input-money input { font-size: 15.5px; }
+.paso-pago .input, .paso-pago .select, .paso-pago .input-money, .paso-pago .input-money input { height: 44px; }
+.paso-pago .field small { font-size: 13px; }
+
+/* El plan de pago, resaltado con el dorado de la casa */
+.plan-pago {
+  background: var(--gold-soft);
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--line));
+  border-radius: var(--r-lg);
+  padding: 20px;
+  display: grid;
+  gap: 16px;
+  box-shadow: var(--shadow-1);
+}
+.plan-pago .cab { display: flex; align-items: center; gap: 12px; }
+.plan-pago .cab .ico { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--gold); color: var(--on-gold); }
+.plan-pago .cab .ico .i { width: 21px; height: 21px; }
+.plan-pago .cab h3 { margin: 0; font-size: 17px; color: var(--gold-ink); }
+.plan-pago .cab p { margin: 0; }
+.plan-pago .sub-tit { margin: 0; font-size: 15.5px; color: var(--gold-ink); }
+.plan-pago hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line)); margin: 2px 0; }
+.plan-pago .total-ln { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.plan-pago .total-ln b { font-family: var(--f-brand); font-size: 26px; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.plan-pago .check { font-size: 15px; font-weight: 600; }
+.plan-pago .pago { display: grid; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
