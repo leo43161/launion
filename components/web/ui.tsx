@@ -5,6 +5,7 @@ import { media } from "@/lib/api";
 import { num, parseArs } from "@/lib/formato";
 import type { ColorWeb } from "@/lib/tipos";
 import { etiquetas, lineaMedidas, mensajeDe, precioTexto, type Modelo } from "@/lib/web";
+import { NvNieve } from "./Navidad";
 
 /* ---------- íconos y logo ---------- */
 
@@ -195,10 +196,11 @@ export function Muestra({ c, className = "" }: { c: ColorWeb; className?: string
 export function Banner({ titulo, sub, cta, ancla, texto, fotos }: { titulo: string; sub?: string; cta: string; ancla?: string; texto?: string; fotos: string[] }) {
   const { wa, irInicio } = useAcciones();
   return (
-    <div className="col-span-full relative rounded-lg overflow-hidden bg-night aspect-[16/10] min-h-[220px] max-h-[440px] w-full text-on-photo lg:aspect-[21/7] after:absolute after:inset-0 after:bg-[linear-gradient(90deg,rgba(10,8,6,.62),rgba(10,8,6,.1)_70%)]">
+    <div data-nv-ancho className="col-span-full relative rounded-lg overflow-hidden bg-night aspect-[16/10] min-h-[220px] max-h-[440px] w-full text-on-photo lg:aspect-[21/7] after:absolute after:inset-0 after:bg-[linear-gradient(90deg,rgba(10,8,6,.62),rgba(10,8,6,.1)_70%)]">
       <div className="absolute inset-0" aria-hidden="true">
         {fotos.map((f, j) => <Foto key={j} src={f} alt="" ya={j === 0} className="absolute inset-0 w-full h-full object-cover opacity-0 animate-kb nth-2:[animation-delay:6s] nth-3:[animation-delay:12s] motion-reduce:first:opacity-100" />)}
       </div>
+      <NvNieve />
       <div className="absolute left-5 bottom-5 right-5 z-2 grid gap-3 justify-items-start lg:left-11 lg:bottom-10">
         <h3 className="text-[clamp(24px,6vw,40px)] leading-[1.1] max-w-[18ch]">{titulo}</h3>
         {sub && <p className="opacity-90 max-w-[42ch]">{sub}</p>}

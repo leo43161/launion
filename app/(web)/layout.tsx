@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { SinDescarga } from "@/components/web/SinDescarga";
 import "./web.css";
+import "./navidad.css"; // decoración de Navidad (components/web/Navidad.tsx): se prende sola en diciembre
 
 // Vista previa al compartir. Sin og:url ni canonical a propósito: el link de vendedor (/pilar…) tiene que seguir siendo /pilar.
 export const metadata: Metadata = {

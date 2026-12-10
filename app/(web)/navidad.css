@@ -1,0 +1,60 @@
+/* Decoración de Navidad (components/web/Navidad.tsx). Sin Tailwind, para sacarla de una vez cuando termine la temporada.
+   Nada de esto recibe toques ni clics. Con "reducir movimiento" el web.css ya frena todas las animaciones. */
+.nv, .nv * { pointer-events: none !important }
+svg.nv-svg { display: block; overflow: visible }
+.nv-pausa * { animation-play-state: paused !important }
+.nv-capa { position: absolute; inset: 0 }
+
+/* compu: lucecitas, ramas de las esquinas y esferas colgando de la franja negra de arriba */
+.nv-luces { position: absolute; left: 0; right: 0; top: 100%; z-index: 3 }
+.nv-colgantes { position: absolute; left: 0; top: 100%; z-index: 2 }
+.nv-esquina { position: absolute; top: 0; z-index: 4 }
+.nv-esquina-i { left: 0 }
+.nv-esquina-d { right: 0; transform: scaleX(-1) }
+
+/* celular: banda debajo del encabezado */
+.nv-banda { position: absolute; left: 0; right: 0; top: 100%; height: 84px; overflow: hidden; transition: opacity .3s ease }
+.nv-banda.nv-oculto { opacity: 0 }
+
+/* costados */
+.nv-costado { position: fixed; top: 0; z-index: 5; transition: opacity .35s ease }
+.nv-costado.nv-oculto { opacity: 0 }
+.nv-costado-i { left: 6px }
+.nv-costado-d { right: 6px; transform: scaleX(-1) }
+
+/* nieve sobre fotos grandes (por debajo de los textos, que van en z-index 2) y borde del pie */
+.nv-nieve { position: absolute; inset: 0; overflow: hidden; z-index: 1 }
+.nv-pie { position: absolute; left: 0; right: 0; top: 0; overflow: hidden }
+
+/* copos que caen: la columna baja entera y el copo va en su pie (ver htmlNevada) */
+.nv-copo { position: absolute; top: 0; height: calc(100% + 40px); animation: nv-caer var(--d, 6s) linear var(--r, 0s) infinite }
+.nv-copo svg { position: absolute; left: 0; bottom: 0; animation: nv-vaiven var(--v, 2.5s) ease-in-out infinite alternate }
+
+/* gorros */
+.nv-gorro { position: absolute; z-index: 3; line-height: 0 }
+.nv-gorro svg { transform-origin: 20% 90%; animation: nv-gorro 3s ease-in-out infinite alternate }
+
+/* movimientos */
+.nv-foco { animation: nv-titilar 1.8s ease-in-out infinite }
+.nv-f2 { animation-delay: -.6s }
+.nv-f3 { animation-delay: -1.2s }
+.nv-hamaca { transform-box: view-box; animation: nv-hamaca 3.2s ease-in-out infinite alternate }
+.nv-h2 { animation-duration: 2.7s; animation-delay: -1s }
+.nv-h3 { animation-duration: 3.8s; animation-delay: -2s }
+.nv-brillo { transform-box: fill-box; transform-origin: center; animation: nv-brillo 2.6s ease-in-out infinite both }
+.nv-b2 { animation-delay: .9s }
+.nv-b3 { animation-delay: 1.7s }
+.nv-girar { transform-box: fill-box; transform-origin: center; animation: nv-girar 9s linear infinite }
+.nv-estrella { transform-box: fill-box; transform-origin: center; animation: nv-estrella 2.4s ease-in-out infinite }
+.nv-mono { transform-box: fill-box; transform-origin: 50% 100%; animation: nv-mono 6s ease-in-out infinite }
+.nv-pino-luz { animation: nv-titilar 1.4s ease-in-out infinite }
+
+@keyframes nv-titilar { 0%, 100% { opacity: 1 } 50% { opacity: .3 } }
+@keyframes nv-hamaca { from { transform: rotate(-6deg) } to { transform: rotate(6deg) } }
+@keyframes nv-brillo { 0%, 100% { opacity: 0; transform: scale(0) rotate(0deg) } 50% { opacity: 1; transform: scale(1) rotate(45deg) } }
+@keyframes nv-girar { to { transform: rotate(360deg) } }
+@keyframes nv-estrella { 0%, 100% { transform: scale(1); opacity: 1 } 50% { transform: scale(1.25); opacity: .75 } }
+@keyframes nv-mono { 0%, 82%, 100% { transform: rotate(0) } 86% { transform: rotate(-14deg) } 90% { transform: rotate(12deg) } 94% { transform: rotate(-6deg) } }
+@keyframes nv-caer { from { transform: translateY(-100%) } to { transform: translateY(0) } }
+@keyframes nv-vaiven { from { transform: translateX(-7px) rotate(0deg) } to { transform: translateX(7px) rotate(120deg) } }
+@keyframes nv-gorro { from { transform: rotate(-3deg) } to { transform: rotate(4deg) } }

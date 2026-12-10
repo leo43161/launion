@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 import { DetalleColor, DetalleModelo, DetalleTrabajo } from "@/components/web/Detalle";
+import { NAVIDAD, NvBanda, NvCostados, NvFranja, NvGorro, NvNieve, NvPie, useNavidad } from "@/components/web/Navidad";
 import {
   AccionesCtx, BTN_CERRAR, BTN_ICONO, BTN_ORO, BTN_ORO_SM, BTN_SM, Banner, Cabeza, Calculadora, EYEBROW, EYEBROW_CLARO, FILA_PRINCIPAL,
   FLECHA, Foto, I, LINK, LISTA, MEDIA, Marca, MarcaFondo, Muestra, Sprite, TICKS, Tarjeta, CONTADOR, type Acciones, type NombreIcono,
@@ -255,6 +256,7 @@ export default function Web() {
   const caja = useRef<HTMLDivElement>(null), btnCerrar = useRef<HTMLButtonElement>(null), centinela = useRef<HTMLDivElement>(null);
   const q2 = useRef<HTMLInputElement>(null), galeria = useRef<HTMLDivElement>(null);
   const foco = useRef<HTMLElement | null>(null), avisoT = useRef(0);
+  const navidad = useNavidad(); // del 1 al 25 de diciembre (o con ?navidad=1): adornos y textos navideños
 
   function mostrarAviso(texto: string) {
     setAviso({ texto, on: true });
@@ -426,8 +428,10 @@ export default function Web() {
       <title>{e.vista === "colores" ? "Colores · La Unión Muebles" : "La Unión Muebles"}</title>
       <Sprite />
 
-      <div className="bg-night text-night-ink text-[12px] tracking-[.12em] uppercase text-center py-[7px] px-(--gutter)">
+      {/* con Navidad, por encima del encabezado: de su borde cuelgan las lucecitas y las esferas */}
+      <div className={`bg-night text-night-ink text-[12px] tracking-[.12em] uppercase text-center py-[7px] px-(--gutter) ${navidad ? "relative z-45" : ""}`}>
         Fabricamos en Tucumán · <b className="text-gold-hi font-semibold">Cuotas semanales</b> · Te lo llevamos e instalamos
+        <NvFranja />
       </div>
 
       <header id="top" className={`sticky top-[env(safe-area-inset-top,0px)] z-40 bg-[color-mix(in_srgb,var(--bg)_90%,transparent)] backdrop-blur-[14px] backdrop-saturate-[1.3] border-b border-line transition-transform duration-[.35s] ease-[cubic-bezier(.2,.8,.2,1)] ${navOculta ? "max-lg:-translate-y-[110%]" : ""}`}>
@@ -435,13 +439,14 @@ export default function Web() {
           <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5 h-[60px] lg:grid-cols-[auto_minmax(280px,560px)_1fr] lg:h-[72px] lg:gap-6">
             <div className="flex items-center gap-0.5">
               <button className={`${BTN_ICONO} lg:hidden`} aria-label="Abrir menú" onClick={() => abrirCajon()}><I n="menu" /></button>
-              <button className="cursor-pointer flex items-center gap-2.5" aria-label="La Unión Muebles, ir al inicio" onClick={() => irInicio()}>
+              <button className="relative cursor-pointer flex items-center gap-2.5" aria-label="La Unión Muebles, ir al inicio" onClick={() => irInicio()}>
                 <Marca className="h-9 w-auto" />
+                <NvGorro en="logo" />
                 <span className="hidden lg:block font-display text-[19px] tracking-[.14em] uppercase">La Unión</span>
               </button>
             </div>
             <div className="hidden lg:block">
-              <Buscador id="q1" placeholder="¿Qué estás buscando? Ej: cómoda, mesa de luz…" valor={busqueda} cambiar={setBusqueda} enviar={buscar} />
+              <Buscador id="q1" placeholder={navidad ? NAVIDAD.BUSCADOR : "¿Qué estás buscando? Ej: cómoda, mesa de luz…"} valor={busqueda} cambiar={setBusqueda} enviar={buscar} />
             </div>
             <div className="flex items-center gap-0.5 col-start-3 justify-end lg:gap-2">
               <button className={`${BTN_ICONO} lg:hidden`} aria-label="Buscar" onClick={() => abrirCajon(true)}><I n="search" /></button>
@@ -457,6 +462,7 @@ export default function Web() {
             </div>
           </div>
         </div>
+        <NvBanda oculta={navOculta} />
       </header>
 
       {/* menú del celular: ambientes, colores y buscador abajo, a mano */}
@@ -476,13 +482,13 @@ export default function Web() {
             </div>
           </div>
           <div className="pt-3 px-4 pb-[calc(14px+env(safe-area-inset-bottom,0px))] border-t border-line bg-surface">
-            <Buscador id="q2" placeholder="Decime qué estás buscando" valor={busqueda} cambiar={setBusqueda} enviar={buscar} enCajon entrada={q2} />
+            <Buscador id="q2" placeholder={navidad ? NAVIDAD.BUSCADOR_CELULAR : "Decime qué estás buscando"} valor={busqueda} cambiar={setBusqueda} enviar={buscar} enCajon entrada={q2} />
           </div>
         </div>
         <div className={`bg-scrim transition-opacity duration-300 ${cajon ? "opacity-100" : "opacity-0"}`} onClick={() => setCajon(false)} />
       </div>
 
-      <div className="lg:max-w-[1280px] lg:mx-auto lg:px-(--gutter) lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-9 lg:items-start">
+      <div data-nv-caja className="lg:max-w-[1280px] lg:mx-auto lg:px-(--gutter) lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-9 lg:items-start">
         <aside aria-label="Categorías" className="hidden lg:block lg:sticky lg:top-[calc(var(--hdr)+18px)] lg:max-h-[calc(100vh-var(--hdr)-36px)] lg:overflow-auto lg:pt-4 lg:pr-1 lg:pb-6 [scrollbar-width:thin]">
           <Lateral {...lateral} />
         </aside>
@@ -491,9 +497,10 @@ export default function Web() {
           <div hidden={e.vista !== "inicio"}>
             <section className="pt-4">
               <div className={WRAP_P}>
-                <div className="relative rounded-lg overflow-hidden bg-surface-2 w-full min-h-[340px] flex items-end sm:min-h-[380px] lg:min-h-[420px] after:absolute after:inset-0 after:bg-[linear-gradient(180deg,rgba(0,0,0,0)_25%,var(--scrim)_100%)]">
+                <div data-nv-ancho className="relative rounded-lg overflow-hidden bg-surface-2 w-full min-h-[340px] flex items-end sm:min-h-[380px] lg:min-h-[420px] after:absolute after:inset-0 after:bg-[linear-gradient(180deg,rgba(0,0,0,0)_25%,var(--scrim)_100%)]">
                   <MarcaFondo />
                   <Foto src={FOTOS.hero} alt="Showroom de La Unión Muebles en Lomas de Tafí" ya className="absolute inset-0 w-full h-full object-cover object-[50%_62%] lg:object-[50%_55%]" />
+                  <NvNieve />
                   <div className="relative z-2 text-on-photo grid gap-2.5 py-[22px] px-[18px] w-full sm:p-8 lg:p-11 lg:max-w-[680px]">
                     <span className={EYEBROW_CLARO}>Fábrica familiar en Tafí Viejo</span>
                     <h1 className="text-[clamp(30px,8.2vw,64px)] leading-[1.04] lg:text-[clamp(38px,3.9vw,60px)]">Muebles <span className="shine">a tu medida</span>, hechos en Tucumán.</h1>
@@ -819,7 +826,8 @@ export default function Web() {
         </main>
       </div>
 
-      <footer className="pt-11 pb-[calc(96px+env(safe-area-inset-bottom,0px))] mt-12 border-t border-line">
+      <footer data-nv-ancho className="relative pt-11 pb-[calc(96px+env(safe-area-inset-bottom,0px))] mt-12 border-t border-line">
+        <NvPie />
         <div className={`${WRAP} grid gap-[22px] lg:grid-cols-[1.4fr_1fr_1fr]`}>
           <div className="flex gap-3.5 items-center">
             <Marca className="h-14 w-auto" />
@@ -849,14 +857,16 @@ export default function Web() {
       </a>
       <div className={`fixed left-4 bottom-[calc(16px+env(safe-area-inset-bottom,0px))] z-50 items-center gap-2.5 pointer-events-none lg:hidden ${hoja ? "hidden" : "flex"} ${navOculta ? "max-lg:visible" : "invisible"}`}>
         <button aria-label="Buscar en el catálogo" onClick={() => abrirCajon(true)}
-          className={`pointer-events-auto size-[58px] rounded-full grid place-items-center cursor-pointer bg-surface text-gold-ink border-2 border-gold [box-shadow:var(--shadow),0_0_0_4px_color-mix(in_srgb,var(--gold)_14%,transparent)] [&_svg]:size-6 ${navOculta ? "max-lg:animate-drop" : ""}`}>
+          className={`relative pointer-events-auto size-[58px] rounded-full grid place-items-center cursor-pointer bg-surface text-gold-ink border-2 border-gold [box-shadow:var(--shadow),0_0_0_4px_color-mix(in_srgb,var(--gold)_14%,transparent)] [&_svg]:size-6 ${navOculta ? "max-lg:animate-drop" : ""}`}>
           <I n="search" />
+          <NvGorro en="lupa" />
         </button>
         <button tabIndex={-1} onClick={() => abrirCajon(true)}
           className={`pointer-events-auto cursor-pointer border border-line bg-surface text-ink font-semibold text-[14px] py-2.5 px-3.5 rounded-[14px] shadow-suave whitespace-nowrap transition-[opacity,transform] duration-300 ${pista ? "opacity-100 [transform:none]" : "opacity-0 [transform:translateX(-8px)]"}`}>
-          Decime lo que estás buscando
+          {navidad ? NAVIDAD.PISTA : "Decime lo que estás buscando"}
         </button>
       </div>
+      <NvCostados />
 
       {/* detalle: hoja que sube en el celular, ventana centrada en la compu */}
       <div aria-hidden={!hoja} className={`fixed inset-0 z-70 grid items-end lg:items-center lg:justify-items-center ${hoja ? "visible" : "invisible"}`}>
