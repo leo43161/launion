@@ -20,7 +20,7 @@ export const VARIABLES = [
   { clave: "ancho", texto: "El ancho (el frente)", ejemplo: "110 cm", en: MUEBLE },
   { clave: "alto", texto: "El alto", ejemplo: "80 cm", en: MUEBLE },
   { clave: "profundidad", texto: "La profundidad", ejemplo: "40 cm", en: MUEBLE },
-  { clave: "precio", texto: "El precio: en el Catálogo el del local o, si no, el de la web; el de contado en Presupuestos", ejemplo: "$ 529.999", en: MUEBLE },
+  { clave: "precio", texto: "El precio: en el Catálogo el del local o, si no, el de la web; el de lista en Presupuestos (con él se financia)", ejemplo: "$ 549.999", en: MUEBLE },
   { clave: "precio_contado", texto: "El precio de contado del presupuesto", ejemplo: "$ 529.999", en: ["presupuesto"] },
   { clave: "precio_lista", texto: "El precio de lista del presupuesto", ejemplo: "$ 549.999", en: ["presupuesto"] },
   { clave: "precio_local", texto: "El precio del local", ejemplo: "$ 499.999", en: ["modelo"] },

@@ -54,7 +54,8 @@ export async function valoresPresupuesto(p: PresupuestoFila): Promise<Valores> {
     nombre: p.nombre,
     ...(med ? { medidas: med, ancho: cm(p.ancho_cm), alto: cm(p.alto_cm), profundidad: cm(p.profundidad_cm) } : {}), // las propias pisan al modelo
     ...(p.caracteristicas.length ? { caracteristicas: p.caracteristicas } : {}),
-    precio: ars(p.precio_final ?? precioPresupuesto(p.costo, p.multiplicador)),
+    // {precio}: el de lista (con él se arman las financiaciones). El de contado va en {precio_contado} (pago único).
+    precio: ars(p.precio_final_lista ?? precioPresupuesto(p.costo, p.multiplicador_lista)),
     precio_contado: ars(p.precio_final ?? precioPresupuesto(p.costo, p.multiplicador)),
     precio_lista: ars(p.precio_final_lista ?? precioPresupuesto(p.costo, p.multiplicador_lista)),
     precio_local: null,
