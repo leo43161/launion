@@ -30,7 +30,7 @@ function subir_archivo() {
   if (!is_dir($carpeta)) mkdir($carpeta, 0755, true);
   if (!($liviana !== null ? file_put_contents("$carpeta/$nombre", $liviana) : move_uploaded_file($f['tmp_name'], "$carpeta/$nombre")))
     fallar('No se pudo guardar el archivo. Revisá los permisos de la carpeta assets.', 500);
-  salir(['url' => ($ventas ? 'assets/ventas/' : 'assets/productos/subidos/') . $nombre]);
+  salir(['url' => ($ventas ? 'assets/ventas/' : (API_DEV ? 'dev/assets/productos/subidos/' : 'assets/productos/subidos/')) . $nombre]);
 }
 
 /** La foto como JPEG de hasta FOTO_MAXIMO, perdiendo lo menos posible: primero prueba en su tamaño con calidad 90, 85 y 80

@@ -6,7 +6,7 @@
     - Link de catálogo: `/?catalogo=dormitorio&tipo=placares` (o `/martin?catalogo=kiosco`, con vendedor) muestra solo esos modelos, sin banners ni otros ambientes. Lo arma el botón "Compartir por WhatsApp" del listado.
   - `app/admin/`: el **panel**, con su propio CSS (`app/admin.css`, sin Tailwind).
 - `lib/tipos.ts`: lo que manda y devuelve cada ruta de la API. Si cambia algo en PHP, se cambia acá y TypeScript marca cada pantalla que hay que ajustar.
-- `api/`: la API en PHP 7.4, con login por JWT. Lee y escribe la base `a0101073_launion`.
+- `api/`: la API en PHP 7.4, con login por JWT. Cada instalación lee su propio `config.php`.
 - Por ahora: la web pública, y en el panel:
   - ingreso;
   - **Ventas**: el formulario de 5 pasos de la ficha en papel (vendedor y cliente, datos comerciales, muebles, entrega y plan de pago, revisar), la lista, la ficha de cada venta con sus cobros e historial, y la hoja A4 para que el cliente firme. Cada mueble sale de un presupuesto: uno ya hecho o uno nuevo, armado desde la venta. Arriba, el administrador ve lo vendido en el mes por cada vendedor. Pide `db/arreglo-ventas.sql` y `db/arreglo-presupuestos-ventas.sql`;
@@ -18,7 +18,32 @@
   - **Presupuestos**: reemplazan la planilla de Excel. Despiece, insumos (con porcentual: la parte del total que entra en el costo), costo, precio, precio final y foto; cualquier usuario los ve y edita. Cada uno se puede vincular a un modelo del catálogo, que muestra sus presupuestos;
   - **Usuarios**: solo el administrador. Alta, edición, contraseña temporal y eliminación. Cada uno cambia la suya desde "Cambiar mi contraseña".
 
-## Probar en la compu
+## Desarrollo compartido en Ferozo
+
+Con Node 24, cloná la rama de desarrollo. El administrador debe haber completado la instalación inicial más abajo.
+
+```sh
+git clone --branch dev https://github.com/leo43161/launion.git
+cd launion
+npm ci
+npm run dev
+```
+
+Abrí http://localhost:3000/admin/ con tu cuenta de prueba. Buscá el indicador **DEV · Datos de prueba**. No hace falta copiar archivos de configuración, instalar PHP ni conocer la clave MySQL. Si ya tenés el repo, usá `git switch dev` y `git pull --ff-only` antes de instalar.
+
+- Next reenvía las llamadas de desarrollo a `https://launionmuebles.com.ar/api-dev/index.php`. Si esa API falla, detené la prueba. Los usuarios, sesiones y archivos nuevos se separan de producción. Las fotos originales del catálogo se leen desde la web pública.
+- Los cambios de React se ven al guardar. Para probar PHP en Ferozo, hacé push o integrá tu rama en `dev`. Todos usan la misma base de pruebas. No uses datos reales ni envíes mensajes a clientes desde DEV.
+- GitHub Actions publica `api/` en `api-dev/`, verifica el catálogo y publica `npm run build:dev` en [la web de prueba](https://launionmuebles.com.ar/dev/) y [su panel](https://launionmuebles.com.ar/dev/admin/).
+- Para publicar en producción, revisá el cambio y fusioná un pull request de `dev` a `main`. Los scripts SQL se aplican por separado a cada base antes del despliegue correspondiente.
+
+### Instalación inicial del administrador
+
+1. En Ferozo verificá que el usuario `a0101073_devuni` tenga permisos exclusivamente sobre la base del mismo nombre. Si está vacía, importá allí `inicio-dev.sql` del paquete privado. Conservá la cuenta temporal fuera de Git y cambiale la clave al entrar.
+2. En `public_html/launion/api-dev/` instalá el `config.php` del paquete privado y el `.htaccess` de la API. La configuración requiere `entorno` igual a `dev`, host `localhost`, usuario y base de desarrollo, un JWT propio y `carpeta_subidos` igual a `__DIR__ . '/../dev/assets/productos/subidos'`. Retirá cualquier instalación anterior de `dev/api/` que todavía apunte a producción.
+3. El primer push a `dev` usa los secretos FTP existentes. Verificá el resultado en Actions antes de abrir el panel. Para repetir el despliegue, ejecutá **Subir a desarrollo** sobre `dev`. El workflow nunca importa SQL ni reemplaza el archivo de credenciales.
+4. Antes de dar permisos de escritura en GitHub, protegé `main` y revisá el acceso a los secretos FTP y a los workflows. Las dos ramas usan la misma cuenta FTP. El aislamiento de rutas no restringe los permisos de esa cuenta ni los del proceso PHP del hosting.
+
+## Alternativa local con Docker y PHP
 
 Hace falta Docker Desktop prendido, PHP (el de XAMPP en `C:\xampp`, o `php` en el PATH), `npm install` hecho, y en `../db/` `base-de-datos.sql`, `prueba-completa.sql` y un export de phpMyAdmin (`a0101073_launion.sql`).
 
@@ -40,7 +65,8 @@ La web está en `public_html/launion/`. El `.htaccess` de `public_html` manda `l
 
 | Qué | Carpeta en Ferozo | Dirección |
 |---|---|---|
-| API | `public_html/launion/api/` | launionmuebles.com.ar/api/index.php |
+| API DEV | `public_html/launion/api-dev/` | launionmuebles.com.ar/api-dev/index.php |
+| API producción | `public_html/launion/api/` | launionmuebles.com.ar/api/index.php |
 | Prueba (`npm run build:dev`) | `public_html/launion/dev/` | launionmuebles.com.ar/dev/ (web) y /dev/admin/ (panel) |
 | Final (`npm run build`) | `public_html/launion/` | launionmuebles.com.ar/ y /admin/ |
 
@@ -53,7 +79,7 @@ La web está en `public_html/launion/`. El `.htaccess` de `public_html` manda `l
 - `config.php` no está en el repo: se crea a mano una sola vez en el servidor (paso 2 de abajo).
 - Para volver a correrlo sin hacer push: Actions → Subir a producción → Run workflow.
 
-### Desde cero (o para probar en /dev)
+### Instalación de producción desde cero
 
 1. **Base**: en phpMyAdmin, base `a0101073_launion`, Importar, en este orden:
    1. `db/vaciar-base.sql`, solo mientras no haya datos reales.
@@ -68,21 +94,11 @@ La web está en `public_html/launion/`. El `.htaccess` de `public_html` manda `l
    4. En `jwt_secreto` pegá lo que da `C:\xampp\php\php.exe -r "echo bin2hex(random_bytes(32));"`.
    5. Comprobá que https://launionmuebles.com.ar/api/index.php?r=auth/yo muestra `{"error":"La sesión venció. Volvé a ingresar."}`.
 3. **Fotos del catálogo**: subí `MUEBLERIA/productos/fotos/` a `public_html/launion/assets/productos/fotos/`. Hoy la web las toma de Lovable, pero el panel las busca acá. Conviene subirlas en un .zip, descomprimirlo en el servidor y borrar el .zip.
-4. **Web y panel**: subí el contenido de `out/` a `public_html/launion/dev/` (y `api/` de nuevo, si cambió). El `out/` tiene que estar armado con `npm run build:dev`.
-5. **Probá la web** en https://launionmuebles.com.ar/dev/: inicio, un ambiente, la búsqueda, un modelo (fotos, video, foto ampliada) y los colores. El link de vendedor (/valentina) recién anda en la raíz.
-6. **Probá el panel** en https://launionmuebles.com.ar/dev/admin/, con `admin` y la contraseña de `/administracion`:
-   - editar y guardar un modelo;
-   - subir una foto;
-   - ocultar un modelo;
-   - los vendedores;
-   - salir.
-
-   Si después de ingresar te devuelve al ingreso, el servidor no le pasa el token a PHP: avisá.
+4. **Web y panel**. Usá el workflow de producción de `main`.
 
 ### La raíz: ya está
 
 Desde el 27/10/2026 el Actions sube la web nueva a la raíz: muestra lo que está en la base, y `/administracion` ya no se usa (guarda en `data/productos.json`, que nadie lee). Queda borrar a mano en Ferozo lo de la web anterior, porque el Actions no borra nada fuera de `_next/`:
-- `public_html/launion/dev/`;
 - `public_html/launion/administracion/`, para que nadie cargue cambios ahí por error;
 - `public_html/launion/data/` (antes bajate una copia de `productos.json`, por las dudas) y `public_html/launion/assets/js/admin/` (el panel de demostración).
 

@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   subir:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
@@ -53,7 +54,7 @@ jobs:
           set net:reconnect-interval-base 5
           set net:timeout 30
           open --env-password -u \"$FTP_USUARIO\" \"$FTP_SERVIDOR\"
-          mirror -R --no-perms --overwrite --verbose --exclude ^herramientas/ api /public_html/launion/api
+          mirror -R --no-perms --overwrite --verbose --exclude ^herramientas/ --exclude ^config[.]php$ api /public_html/launion/api
           mirror -R --no-perms --overwrite --verbose out /public_html/launion
           mirror -R --no-perms --verbose --delete --only-missing out/_next /public_html/launion/_next
           "

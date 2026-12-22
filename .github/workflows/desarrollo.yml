@@ -1,0 +1,71 @@
+name: Subir a desarrollo
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desarrollo
+  cancel-in-progress: false
+
+jobs:
+  subir:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:dev
+      - run: |
+          grep -Frq '/api-dev/index.php' out/_next/static
+          if grep -Frq '/api/index.php' out/_next/static; then exit 1; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      # config.php se instala una sola vez en Ferozo y nunca se sincroniza.
+      - name: Subir API de desarrollo
+        env:
+          FTP_SERVIDOR: ${{ secrets.FTP_SERVIDOR }}
+          FTP_USUARIO: ${{ secrets.FTP_USUARIO }}
+          LFTP_PASSWORD: ${{ secrets.FTP_CLAVE }}
+        run: |
+          lftp -c "
+          set cmd:fail-exit yes
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          set net:timeout 30
+          open --env-password -u \"$FTP_USUARIO\" \"$FTP_SERVIDOR\"
+          mirror -R --no-perms --overwrite --verbose --exclude ^herramientas/ --exclude ^config[.] api /public_html/launion/api-dev
+          "
+
+      - name: Verificar API y catálogo antes de publicar la web
+        run: |
+          curl --fail --silent --show-error --max-time 30 -D headers -o respuesta.json 'https://launionmuebles.com.ar/api-dev/index.php?r=web'
+          grep -iq '^x-launion-entorno: dev' headers
+          jq -e '.modelos | type == "array"' respuesta.json
+
+      - name: Subir web y panel de desarrollo
+        env:
+          FTP_SERVIDOR: ${{ secrets.FTP_SERVIDOR }}
+          FTP_USUARIO: ${{ secrets.FTP_USUARIO }}
+          LFTP_PASSWORD: ${{ secrets.FTP_CLAVE }}
+        run: |
+          lftp -c "
+          set cmd:fail-exit yes
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          set net:timeout 30
+          open --env-password -u \"$FTP_USUARIO\" \"$FTP_SERVIDOR\"
+          mirror -R --no-perms --overwrite --verbose out /public_html/launion/dev
+          "

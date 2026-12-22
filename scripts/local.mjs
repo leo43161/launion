@@ -113,7 +113,7 @@ const api = spawn(php, ["-d", "error_reporting=E_ALL & ~E_DEPRECATED", "-S", "lo
 api.on("error", () => cortar("No encuentro PHP: instalá XAMPP en C:\\xampp o poné php en el PATH."));
 for (const salida of [api.stdout, api.stderr]) salida.on("data", (d) => String(d).split("\n").map((l) => l.trim())
   .filter((l) => l && !/ (Accepted|Closing)$| \[[234]\d\d\]: /.test(l)).forEach((l) => console.log(`[api] ${l}`)));
-const web = spawn("npm run dev -- -p 5057", { stdio: "inherit", shell: true });
+const web = spawn("npm run dev -- -p 5057", { env: { ...process.env, LU_PHP_LOCAL: "1" }, stdio: "inherit", shell: true });
 for (const p of [api, web]) p.on("exit", (codigo) => {
   api.kill();
   web.kill();

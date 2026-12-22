@@ -10,6 +10,19 @@ if (!is_file(__DIR__ . '/config.php')) {
 }
 define('CFG', require __DIR__ . '/config.php');
 
+// Verificar el destino antes de abrir PDO, incluso si se copió el config de otra API.
+define('API_DEV', basename(__DIR__) === 'api-dev');
+if (API_DEV) {
+  if ((CFG['entorno'] ?? '') !== 'dev' || CFG['db_host'] !== 'localhost'
+      || CFG['db_nombre'] !== 'a0101073_devuni' || CFG['db_usuario'] !== 'a0101073_devuni'
+      || CFG['carpeta_subidos'] !== __DIR__ . '/../dev/assets/productos/subidos') {
+    fallar('Configuración de desarrollo incorrecta.', 503);
+  }
+  header('X-Launion-Entorno: dev');
+} elseif ((CFG['entorno'] ?? '') === 'dev' || CFG['db_nombre'] === 'a0101073_devuni') {
+  fallar('La configuración de desarrollo solo se admite en api-dev.', 503);
+}
+
 if (CFG['cors_origen'] !== '') {
   header('Access-Control-Allow-Origin: ' . CFG['cors_origen']);
   header('Access-Control-Allow-Headers: Authorization, Content-Type');

@@ -2,9 +2,11 @@
 // si vence (401) se borra y se avisa con el evento "lu:sesion-vencida" para volver al ingreso.
 import type { Pedidos, Respuestas } from "./tipos";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "/api/index.php";
-const WEB = process.env.NEXT_PUBLIC_WEB_URL || "/";
-const CLAVE_TOKEN = "lu-token";
+const entorno = process.env.LU_ENTORNO;
+const dev = entorno === "dev";
+const API = dev ? "/api-dev/index.php" : "/api/index.php";
+const WEB = entorno === "produccion" ? "/" : "https://launionmuebles.com.ar/";
+const CLAVE_TOKEN = entorno === "produccion" ? "lu-token" : "lu-token-" + entorno;
 
 export const leerToken = (): string | null => {
   try { return localStorage.getItem(CLAVE_TOKEN); } catch { return null; }
@@ -69,7 +71,7 @@ export function subir(archivo: File, alAvanzar?: (fraccion: number) => void, car
 }
 
 /** Fotos y videos se guardan relativos a la web pública (assets/productos/...). */
-export const media = (ruta: string): string => (/^(https?:|\/|data:|blob:)/.test(ruta) ? ruta : WEB + ruta);
+export const media = (ruta: string): string => (/^(https?:|\/|data:|blob:)/.test(ruta) ? ruta : WEB + (dev && ruta.startsWith("assets/ventas/") ? "dev/" : "") + ruta);
 
 /** La web pública, con dirección completa (para los links de vendedores). */
-export const webPublica = (): string => new URL(WEB, location.href).href;
+export const webPublica = (): string => new URL(dev ? WEB + "dev/" : WEB, location.href).href;
