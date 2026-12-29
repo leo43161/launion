@@ -1,5 +1,7 @@
 "use client";
-// Una venta: /admin/ventas/ver/?id=<id>. Ficha (cliente y muebles), pagos (cobros, registrar y anular) e historial.
+// Una venta: /admin/ventas/ver/?id=<id>[&ver=<pestaña>[&mueble=<id>]]. La pestaña va en la dirección: las entregas de Clientes y la lista
+// de Ventas abren directo Fabricación (linkFabricacion), y al volver atrás queda la que estaba. Ficha (cliente y muebles), fabricación (las etapas de cada mueble), pagos (cobros, registrar y anular) e historial.
+// Sin seguimiento (las de antes del taller, o cargadas así) no muestra código ni etapas: ofrece activarlo.
 // Acciones: nueva fecha de entrega, pausa, entregada y cancelar (cancelar y anular cobros: solo con ventas.anular).
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -7,34 +9,58 @@ import { Fragment, Suspense, useEffect, useState } from "react";
 import { api, media } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, dec, fecha, fechaHora, parsePesos, pesos, telefonoLindo, numeroVenta } from "@/lib/formato";
-import { CONCEPTO, cuandoEntrega, detalleCobro, direccionTexto, entregaDonde, saldo, situacion } from "@/lib/ventas";
-import type { Cobro, OpcionesVenta, Venta } from "@/lib/tipos";
+import { CONCEPTO, cuandoEntrega, detalleCobro, direccionTexto, entregaDonde, linkSeguimiento, saldo, situacion } from "@/lib/ventas";
+import { enLaUltima, etapaTexto, faltaTerminar, LISTO, listaParaEntregar, nombreMueble, terminado } from "@/lib/taller";
+import type { Cobro, MuebleDetalle, OpcionesVenta, Venta } from "@/lib/tipos";
 import { DatosCliente, fila } from "@/components/DatosCliente";
+import { Etapas } from "@/components/Etapas";
 import { Icono, type NombreIcono } from "@/components/Icono";
+import { LinkCliente } from "@/components/LinkCliente";
 import { BotonMensaje } from "@/components/Mensaje";
 import { Modal } from "@/components/Modal";
+import { MueblesVenta } from "@/components/MueblesVenta";
+import { ActivarSeguimiento, avanceCargado, QuitarSeguimiento, SinSeguimiento } from "@/components/Seguimiento";
+import { TextoCorto } from "@/components/TextoCorto";
 import { useAviso } from "@/components/Avisos";
 
 export default function Pagina() {
   return <Suspense><VerVenta /></Suspense>;
 }
 
-type Pestana = "ficha" | "pagos" | "historial";
-type Ventana = null | "cobrar" | "fecha" | "pausa" | "cancelar" | "eliminar" | { anular: Cobro };
+const PESTANAS = { ficha: "Ficha", fabricacion: "Fabricación", pagos: "Pagos", historial: "Historial" };
+type Pestana = keyof typeof PESTANAS;
+type Ventana = null | "cobrar" | "fecha" | "pausa" | "cancelar" | "eliminar" | "activar" | "quitar" | { anular: Cobro };
 
 function VerVenta() {
-  const id = useSearchParams().get("id") ?? "";
+  const params = useSearchParams();
+  const id = params.get("id") ?? "";
+  const ver = params.get("ver") ?? "";
+  const pestana: Pestana = ver in PESTANAS ? (ver as Pestana) : "ficha";
+  const mueble = Number(params.get("mueble")) || null; // el que se tocó: queda marcado
   const router = useRouter();
   const { puede } = useSesion();
   const avisar = useAviso();
   const [v, setV] = useState<Venta | null>(null);
   const [error, setError] = useState("");
-  const [pestana, setPestana] = useState<Pestana>("ficha");
+  const [muebles, setMuebles] = useState<MuebleDetalle[] | null>(null); // el avance en el taller; si falla, la venta se ve igual
+  const [errorTaller, setErrorTaller] = useState("");
+  const [bajar, setBajar] = useState(ver === "fabricacion"); // un link a Fabricación baja hasta ahí (o hasta el mueble) cuando ya cargó
   const [ventana, setVentana] = useState<Ventana>(null);
   const [foto, setFoto] = useState<string | null>(null);
 
-  const cargar = () => api("venta", { query: { id } }).then((r) => setV(r.venta), (e: Error) => setError(e.message));
+  const cargar = () => {
+    api("taller/venta", { query: { id } }).then((r) => { setMuebles(r.muebles); setErrorTaller(""); }, (e: Error) => setErrorTaller(e.message));
+    return api("venta", { query: { id } }).then((r) => setV(r.venta), (e: Error) => setError(e.message));
+  };
   useEffect(() => { cargar(); }, [id]);
+  const cargada = !!v && (!!muebles || !!errorTaller);
+  useEffect(() => {
+    if (!bajar || !cargada || pestana !== "fabricacion") return;
+    (document.getElementById(`mueble-${mueble}`) ?? document.getElementById("secciones"))?.scrollIntoView();
+    setBajar(false);
+  }, [bajar, cargada, pestana, mueble]);
+  const direccion = (p: Pestana, m?: number) => `?id=${id}${p === "ficha" ? "" : `&ver=${p}`}${m ? `&mueble=${m}` : ""}`;
+  const abrir = (p: Pestana, m?: number) => window.history.replaceState(null, "", direccion(p, m)); // useSearchParams se entera solo
 
   if (error) return <div className="empty card"><Icono n="search" /><h2>{error}</h2><Link className="btn" href="/admin/ventas/">Ver las ventas</Link></div>;
   if (!v) return <p className="muted">Cargando…</p>;
@@ -44,9 +70,12 @@ function VerVenta() {
   const eliminada = v.estado === "eliminada";
   const abierta = v.estado !== "cancelada" && !eliminada;
   const pagada = debe <= 0 && Number(v.financiado) <= 0; // con crédito de la casa no está "pagada": la deuda la siguen ellos
-  const textoSaldo = debe > 0 ? ars(debe) : pagada ? "Pagada" : "En cuotas";
+  const textoSaldo = !abierta ? "—" : debe > 0 ? ars(debe) : pagada ? "Pagada" : "En cuotas";
   const cobrados = v.cobros.filter((c) => !c.anulado_en && c.medio_tipo !== "credito_casa").length;
   const tel = v.cliente.telefonos[0]?.numero_completo;
+  const enTaller = v.seguimiento && v.estado === "activa" && !v.entregado_en && muebles; // en qué anda la fabricación, al lado del estado
+  const problemas = abierta && !v.entregado_en ? (muebles ?? []).flatMap((m) => m.problemas.filter((p) => !p.resuelto_en).map((p) => ({ ...p, mueble: nombreMueble(m) }))) : [];
+  const faltan = (muebles ?? []).filter((m) => !terminado(m) && !enLaUltima(m));
   /** Cambio de estado o de fecha: lo guarda, recarga la venta y avisa. */
   async function estado(cambio: { estado?: Venta["estado"]; motivo?: string; fecha_entrega?: string; entregada?: boolean }, texto: string) {
     try {
@@ -66,28 +95,39 @@ function VerVenta() {
       <div className="crumb"><Link href="/admin/ventas/">Ventas</Link><Icono n="right" /><span>{numeroVenta(v.numero)}</span></div>
       <div className="o-head">
         <div className="spread">
-          <div className="row"><h1 className="tnum">{numeroVenta(v.numero)}</h1><span className={`badge ${s.tono}`}>{s.texto}</span></div>
+          <div className="row"><h1 className="tnum">{numeroVenta(v.numero)}</h1>{!(enTaller && s.texto === "En curso") && <span className={`badge ${s.tono}`}>{s.texto}</span>}
+            {enTaller && (listaParaEntregar(enTaller) ? <span className="badge ok">Lista para entregar</span> : <span className="badge info">En fabricación</span>)}</div>
           <div className="row">
             <BotonMensaje donde="venta" telefono={tel} valores={() => ({
               cliente: v.cliente.nombre, venta: numeroVenta(v.numero), total: ars(v.total), entrega: fecha(v.fecha_entrega),
               muebles: v.items.map((x) => `${x.cantidad > 1 ? `${x.cantidad}× ` : ""}${x.nombre}`).join(", "),
               saldo: abierta && debe > 0 ? ars(debe) : null,
+              seguimiento: v.seguimiento ? linkSeguimiento(v.codigo_seguimiento) : null,
             })} />
             <Link className="btn" href={`/admin/ventas/imprimir/?id=${v.id}`}><Icono n="print" /><span className="hide-s">Imprimir ficha</span></Link>
             <Link className="btn" href={`/admin/ventas/imprimir/?id=${v.id}&tipo=taller`}><Icono n="print" /><span className="hide-s">PDF taller</span></Link>
+            {abierta && <Link className="btn" href={`/admin/contratos/?venta=${v.id}`}><Icono n="doc" /><span className="hide-s">Contrato</span></Link>}
           </div>
         </div>
         {v.estado === "pausa" && <div className="alert warn"><Icono n="pause" /><div><b>Venta en pausa.</b> {v.motivo_estado}</div></div>}
+        {problemas.map((p) => <div key={p.id} className="alert bad"><Icono n="alert" /><div><b>Problema en el taller:</b> {p.texto} <span className="small muted">({p.mueble} · {p.reportado_por}, {fechaHora(p.reportado_en)})</span></div></div>)}
+        {s.texto === "Atrasada" && v.seguimiento && muebles && pestana !== "fabricacion" && (
+          <div className="alert bad con-boton"><Icono n="truck" /><div className="grow"><b>{cuandoEntrega(v.fecha_entrega)}.</b> {faltan.length
+            ? <TextoCorto que="los muebles que faltan" renglones={3}>{faltaTerminar(muebles)}: {faltan.map((m) => `${nombreMueble(m)} (${etapaTexto(m)})`).join(" · ")}</TextoCorto>
+            : "Los muebles ya están listos: falta entregarlos."}</div>
+            <a className="btn btn-sm" href={direccion("fabricacion")} onClick={(e) => { e.preventDefault(); abrir("fabricacion"); setBajar(true); }}>Ver qué falta</a></div>)}
         {v.estado === "cancelada" && <div className="alert bad"><Icono n="ban" /><div><b>Venta cancelada el {fecha(v.cancelado_en)}.</b> {v.motivo_estado}</div></div>}
         {eliminada && <div className="alert bad"><Icono n="trash" /><div><b>Venta eliminada el {fecha(v.cancelado_en)}.</b> {v.motivo_estado} · Queda solo como registro: no aparece en las listas ni en los reportes.</div></div>}
         <div className="o-meta">
           <div><span>Cliente</span><b><Link href={`/admin/clientes/ver/?id=${v.cliente_id}`} style={{ color: "inherit" }}>{v.cliente.nombre} {v.cliente.apellido}</Link></b>
             {tel && <a className="small" style={{ color: "var(--gold-ink)", fontWeight: 600 }} href={`https://wa.me/${tel}?text=${encodeURIComponent(`Hola ${v.cliente.nombre}, te escribimos de La Unión por tu compra ${numeroVenta(v.numero)}.`)}`} target="_blank" rel="noopener">{telefonoLindo(tel)}</a>}</div>
           <div><span>Entrega prometida</span><b>{fecha(v.fecha_entrega)}</b><span className="small" style={s.texto === "Atrasada" ? { color: "var(--bad)", fontWeight: 700 } : undefined}>
-            {v.entregado_en ? `Entregada el ${fecha(v.entregado_en)}` : abierta ? cuandoEntrega(v.fecha_entrega) : ""} · {v.tipo_entrega === "retiro" ? "Retira en el showroom" : "Envío e instalación"}</span></div>
+            {v.entregado_en ? `Entregada el ${fecha(v.entregado_en)} · ` : abierta ? `${cuandoEntrega(v.fecha_entrega)} · ` : ""}{v.tipo_entrega === "retiro" ? "Retira en el showroom" : "Envío e instalación"}</span></div>
           <div><span>Vendedor</span><b>{v.vendedor}</b><span className="small muted">Venta del {fecha(v.vendido_en)}</span></div>
-          <div><span>Saldo</span><b className="tnum" style={pagada && abierta ? { color: "var(--ok)" } : undefined}>{abierta ? textoSaldo : "—"}</b><span className="small muted">de {ars(v.total)}</span></div>
+          <div><span>Saldo</span><b className="tnum" style={pagada && abierta ? { color: "var(--ok)" } : undefined}>{textoSaldo}</b><span className="small muted">de {ars(v.total)}</span></div>
         </div>
+        {abierta && (v.seguimiento ? <LinkCliente numero={v.numero} codigo={v.codigo_seguimiento} nombre={v.cliente.nombre} conQr />
+          : !v.entregado_en && <SinSeguimiento alActivar={() => setVentana("activar")} />)}
         {!eliminada && (
           <div className="row">
             {abierta && accion("calendar", "Cambiar fecha de entrega", () => setVentana("fecha"))}
@@ -95,27 +135,34 @@ function VerVenta() {
               : accion("truck", "Marcar como entregada", () => estado({ entregada: true }, "Venta entregada")))}
             {abierta && (v.estado === "pausa" ? accion("play", "Reanudar", () => estado({ estado: "activa" }, "Venta reanudada")) : accion("pause", "Poner en pausa", () => setVentana("pausa")))}
             {abierta && puede("ventas.anular") && <Link className="btn btn-sm" href={`/admin/ventas/nueva/?editar=${v.id}`}><Icono n="edit" />Editar la venta</Link>}
+            {abierta && v.seguimiento && !v.entregado_en && muebles && (puede("ventas.anular") || !avanceCargado(muebles).length) && accion("x", "Quitar seguimiento", () => setVentana("quitar"))}
             {abierta && puede("ventas.anular") && <button type="button" className="btn btn-sm btn-danger" onClick={() => setVentana("cancelar")}><Icono n="ban" />Cancelar la venta</button>}
             {puede("ventas.anular") && <button type="button" className="btn btn-sm btn-danger" onClick={() => setVentana("eliminar")}><Icono n="trash" />Eliminar la venta</button>}
           </div>
         )}
       </div>
 
-      <nav className="tabs" aria-label="Secciones de la venta">
-        {(["ficha", "pagos", "historial"] as Pestana[]).map((p) => (
-          <a key={p} href="#" aria-current={pestana === p ? "page" : undefined} onClick={(e) => { e.preventDefault(); setPestana(p); }}>
-            {{ ficha: "Ficha", pagos: "Pagos", historial: "Historial" }[p]}{p === "pagos" && <span className="n">{v.cobros.filter((c) => !c.anulado_en).length}</span>}
+      <nav className="tabs" id="secciones" aria-label="Secciones de la venta">
+        {(Object.keys(PESTANAS) as Pestana[]).map((p) => (
+          <a key={p} href={direccion(p)} aria-current={pestana === p ? "page" : undefined} onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); abrir(p); }}>
+            {PESTANAS[p]}{p === "pagos" && <span className="n">{v.cobros.filter((c) => !c.anulado_en).length}</span>}
           </a>))}
       </nav>
 
       {pestana === "ficha" && <Ficha v={v} verFoto={setFoto} />}
+      {pestana === "fabricacion" && (!v.seguimiento ? (
+        <div className="empty card"><Icono n="tool" /><h2>Esta venta no tiene seguimiento</h2>
+          <p>{v.entregado_en ? "Se entregó sin pasar por el taller del panel." : "Es de antes de que existiera el taller, o se cargó sin seguimiento."}</p>
+          {abierta && !v.entregado_en && <button type="button" className="btn btn-primary" onClick={() => setVentana("activar")}><Icono n="tool" />Activar seguimiento</button>}</div>)
+        : errorTaller ? <div className="empty card"><Icono n="alert" /><p>No se pudo cargar la fabricación: {errorTaller}</p></div>
+        : !muebles ? <p className="muted">Cargando…</p> : <Fabricacion v={v} muebles={muebles} marcado={mueble} alTocar={(m) => { abrir("fabricacion", m); setBajar(true); }} verFoto={setFoto} />)}
       {pestana === "pagos" && (
         <div className="stack">
           <div className="money-sum">
             <div className="kpi"><span>Total</span><b className="tnum">{ars(v.total)}</b><small>{Number(v.subtotal) - Number(v.total) > 0 ? `Con ${ars(Number(v.subtotal) - Number(v.total))} de descuento` : " "}</small></div>
             <div className="kpi"><span>Cobrado</span><b className="tnum">{ars(Number(v.pagado) - Number(v.financiado))}</b><small>{cobrados} {cobrados === 1 ? "cobro" : "cobros"}</small></div>
             <div className="kpi"><span>En cuotas</span><b className="tnum">{ars(v.financiado)}</b><small>Crédito de la casa</small></div>
-            <div className={`kpi ${pagada ? "ok" : ""}`}><span>Saldo</span><b className="tnum">{textoSaldo}</b><small> </small></div>
+            <div className={`kpi ${pagada && abierta ? "ok" : ""}`}><span>Saldo</span><b className="tnum">{textoSaldo}</b><small> </small></div>
           </div>
           {abierta && debe > 0 && <div><button type="button" className="btn btn-primary" onClick={() => setVentana("cobrar")}><Icono n="plus" />Registrar cobro</button></div>}
           <section className="card">
@@ -142,6 +189,8 @@ function VerVenta() {
         ))}</ul></section>
       )}
 
+      {ventana === "activar" && <ActivarSeguimiento v={v} alCerrar={() => setVentana(null)} alGuardar={() => { setVentana(null); avisar("Seguimiento activado: ya está en el taller"); cargar(); }} />}
+      {ventana === "quitar" && muebles && <QuitarSeguimiento v={v} muebles={muebles} alCerrar={() => setVentana(null)} alGuardar={() => { setVentana(null); avisar("Seguimiento quitado"); cargar(); }} />}
       {ventana === "cobrar" && <Cobrar v={v} alCerrar={() => setVentana(null)} alGuardar={() => { setVentana(null); avisar("Cobro registrado"); cargar(); }} />}
       {ventana === "fecha" && <Motivo titulo="Cambiar fecha de entrega" etiqueta="Nueva fecha prometida" fecha={v.fecha_entrega} boton="Guardar" alCerrar={() => setVentana(null)}
         alGuardar={(f) => estado({ fecha_entrega: f }, "Fecha de entrega actualizada")} />}
@@ -165,6 +214,44 @@ function VerVenta() {
   );
 }
 
+/** Arriba, qué falta para poder entregar la venta; después, el recorrido de cada mueble: cuándo terminó cada etapa, quién, la nota y la foto. */
+function Fabricacion({ v, muebles, marcado, alTocar, verFoto }: { v: Venta; muebles: MuebleDetalle[]; marcado: number | null; alTocar: (mueble: number) => void; verFoto: (url: string) => void }) {
+  const { puede } = useSesion();
+  const abierta = !v.entregado_en && (v.estado === "activa" || v.estado === "pausa");
+  const atrasada = situacion(v).texto === "Atrasada";
+  const falta = faltaTerminar(muebles);
+  /** Cómo está ese mueble frente a la entrega prometida. */
+  const estado = (m: MuebleDetalle) => (!abierta ? null : terminado(m) || enLaUltima(m) ? <span className="badge ok">{etapaTexto(m)}</span>
+    : v.estado === "pausa" ? <span className="badge warn">En pausa</span> : atrasada ? <span className="badge bad">{cuandoEntrega(v.fecha_entrega).replace("Atrasada", "Atrasado")}</span> : null);
+  return (
+    <div className="stack">
+      {abierta && (
+        <section className="card">
+          <div className="card-head"><div><h2 style={falta === LISTO ? { color: "var(--ok)" } : atrasada ? { color: "var(--bad)" } : undefined}>{falta}</h2>
+            <span className="small muted">{numeroVenta(v.numero)} · {v.cliente.nombre} {v.cliente.apellido}</span></div>
+            <div style={{ textAlign: "right" }}><b className="nowrap" style={atrasada ? { color: "var(--bad)" } : undefined}>{cuandoEntrega(v.fecha_entrega)}</b><div className="small muted">Entrega: {fecha(v.fecha_entrega)}</div></div></div>
+          {muebles.length > 1 && <div className="card-pad"><MueblesVenta venta={v.id} muebles={muebles} alTocar={alTocar} /></div>}
+        </section>
+      )}
+      {muebles.map((m) => (
+        <section key={m.id} id={`mueble-${m.id}`} className={`card ${m.id === marcado ? "marcado" : ""}`}>
+          <div className="card-head mueble-cab"><div className="row" style={{ flexWrap: "nowrap", minWidth: 0 }}>{m.foto && <img className="thumb-lg" src={media(m.foto)} alt="" />}
+            <div style={{ minWidth: 0 }}><h2>{nombreMueble(m)}</h2><span className="small muted">{[m.recorrido, etapaTexto(m)].filter(Boolean).join(" · ")}</span>
+              {estado(m) && <div style={{ marginTop: 4 }}>{estado(m)}</div>}</div></div>
+            {puede("taller.avanzar") && <Link className="btn btn-sm" href={`/admin/taller/ver/?id=${m.id}`}><Icono n="tool" />Abrir en el taller</Link>}</div>
+          <div className="card-pad stack">
+            {m.problemas.map((p) => (
+              <div key={p.id} className={`alert ${p.resuelto_en ? "" : "bad"}`}><Icono n={p.resuelto_en ? "check" : "alert"} /><div><b>{p.resuelto_en ? "Problema resuelto:" : "Problema:"}</b> {p.texto}
+                <div className="small muted">Lo reportó {p.reportado_por}, {fechaHora(p.reportado_en)}{p.resuelto_en && ` · Lo resolvió ${p.resuelto_por}, ${fechaHora(p.resuelto_en)}`}</div></div></div>
+            ))}
+            {m.pasos.length ? <Etapas pasos={m.pasos} detalle verFoto={verFoto} /> : <p className="muted">Este mueble no tiene etapas cargadas.</p>}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function Ficha({ v, verFoto }: { v: Venta; verFoto: (url: string) => void }) {
   return (
     <div className="stack">
@@ -177,7 +264,7 @@ function Ficha({ v, verFoto }: { v: Venta; verFoto: (url: string) => void }) {
           <div className="stack-sm" style={{ minWidth: 0 }}>
             <div><h2>{x.cantidad > 1 && `${x.cantidad}× `}{x.nombre}</h2><span className="small muted">{x.presupuesto_id ? <Link href={`/admin/presupuestos/editar/?id=${x.presupuesto_id}`}>Ver el presupuesto</Link> : x.producto_id ? "Del catálogo" : "A medida"}{x.codigo && ` · ${x.codigo}`}</span></div>
             <dl className="specs">
-              {fila("Descripción", x.descripcion)}
+              {x.descripcion !== x.nombre && fila("Descripción", x.descripcion)}
               {fila("Precio", `${ars(x.precio_unitario)}${x.cantidad > 1 ? ` c/u · ${ars(x.cantidad * Number(x.precio_unitario))}` : ""}`)}
               {fila("Notas para el taller", x.notas_taller)}
             </dl>

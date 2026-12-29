@@ -11,16 +11,17 @@ import { api, media, subir } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, dec, fecha, hoyISO, montoDescuento, norm, numeroVenta, parseDec, parsePesos, pesos, precioPresupuesto, telefonoLindo } from "@/lib/formato";
 import { ESTADO_CIVIL, FRECUENCIA, direccionTexto, textoCuotas } from "@/lib/ventas";
-import type { Bit, Cliente, ClienteFila, Frecuencia, Monto, OpcionesVenta, PagoGuardar, PresupuestoFila, TipoEntrega, Venta, VentaEditar, VentaGuardar } from "@/lib/tipos";
+import type { Bit, Cliente, ClienteFila, Frecuencia, Monto, OpcionesVenta, PagoGuardar, PresupuestoFila, Respuestas, TipoEntrega, Venta, VentaEditar, VentaGuardar } from "@/lib/tipos";
 import { CamposCliente, CamposComercio, aClienteForm, clave, clientePedido, clienteVacio, faltanCliente, faltanComercio, type ClienteForm, type Dir } from "@/components/FormCliente";
 import { Icono } from "@/components/Icono";
+import { LinkCliente } from "@/components/LinkCliente";
 import { Modal } from "@/components/Modal";
 import { useAviso } from "@/components/Avisos";
 
 const BORRADOR = "lu-venta-borrador";
 
 /** El formulario guarda todo como texto, como lo escribe la persona. Se convierte al calcular y al guardar. Los datos del cliente, en ClienteForm. */
-interface Item { k: string; presupuesto_id: number | null; producto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: string; precio: string; notas_taller: string; adjuntos: string[]; foto: string | null; precio_contado?: number; precio_lista?: number; es_lista: boolean }
+interface Item { k: string; id?: number; presupuesto_id: number | null; producto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: string; precio: string; notas_taller: string; adjuntos: string[]; foto: string | null; precio_contado?: number; precio_lista?: number; es_lista: boolean }
 interface Pago { k: string; medio_pago_id: string; monto: string; cuenta_bancaria_id: string; posnet_plan_id: string }
 interface Form extends ClienteForm {
   paso: Paso;
@@ -29,6 +30,7 @@ interface Form extends ClienteForm {
   anteriores: { id: number; numero: number }[]; // ventas anteriores del cliente elegido
   items: Item[];
   fecha_entrega: string; tipo_entrega: TipoEntrega; entrega_a: "particular" | "comercial"; descuento_pct: string; descuento: string; notas: string;
+  seguimiento: boolean; // si entra al taller. Solo al cargarla: después se cambia desde la venta
   pagos: Pago[];
   financia: boolean;
   credito: { cuotas: string; monto_cuota: string; recargo_pct: string; frecuencia_cuotas: Frecuencia | ""; fecha_primer_vencimiento: string; referencia: string };
@@ -44,7 +46,7 @@ function nuevo(op: OpcionesVenta, empleado: number | null): Form {
   return {
     paso: "cliente", vendedor_id: empleado ? String(empleado) : "", cliente_id: null, anteriores: [],
     ...clienteVacio(op),
-    items: [], fecha_entrega: masDias(21), tipo_entrega: "envio", entrega_a: "particular", descuento_pct: "", descuento: "", notas: "",
+    items: [], fecha_entrega: masDias(21), tipo_entrega: "envio", entrega_a: "particular", descuento_pct: "", descuento: "", notas: "", seguimiento: true,
     pagos: [pagoVacio(op)], financia: false,
     credito: { cuotas: "", monto_cuota: "", recargo_pct: "", frecuencia_cuotas: "", fecha_primer_vencimiento: "", referencia: "" },
     cobradoPrevio: 0,
@@ -61,7 +63,7 @@ const precioListaDe = (p: { precio_final_lista: Monto | null; costo: Monto; mult
  *  La descripción arranca con el nombre (las notas del presupuesto son internas: en los del Excel dicen de qué hoja vinieron). */
 async function desdePresupuesto(id: number): Promise<Item> {
   const { presupuesto: p } = await api("presupuesto", { query: { id: String(id) } });
-  return { k: clave(), presupuesto_id: p.id, producto_id: p.producto_id, codigo: p.codigo ?? "", nombre: p.nombre, descripcion: p.nombre,
+  return { k: clave(), presupuesto_id: p.id, producto_id: p.producto_id, codigo: p.codigo || `P-${p.id}`, nombre: p.nombre, descripcion: p.nombre, // sin modelo vinculado no hay código (los del Excel): va el número del presupuesto
     cantidad: "1", precio: pesos(precioDe(p)), notas_taller: "", adjuntos: [], foto: p.foto, precio_contado: precioDe(p), precio_lista: precioListaDe(p), es_lista: false };
 }
 
@@ -79,7 +81,7 @@ function deVenta(v: Venta, op: OpcionesVenta): Form {
     vendedor_id: String(v.vendedor_id),
     cliente_id: v.cliente_id,
     ...aClienteForm(v.cliente, base.comercio),
-    items: v.items.map((it) => ({ k: clave(), presupuesto_id: it.presupuesto_id, producto_id: it.producto_id, codigo: it.codigo ?? "", nombre: it.nombre,
+    items: v.items.map((it) => ({ k: clave(), id: it.id, presupuesto_id: it.presupuesto_id, producto_id: it.producto_id, codigo: it.codigo ?? "", nombre: it.nombre,
       descripcion: it.descripcion ?? "", cantidad: String(it.cantidad), precio: pesos(Number(it.precio_unitario)), es_lista: it.precio_lista === 1, notas_taller: it.notas_taller ?? "", adjuntos: it.adjuntos, foto: it.url_foto })),
     fecha_entrega: v.fecha_entrega.slice(0, 10),
     tipo_entrega: v.tipo_entrega,
@@ -160,7 +162,7 @@ function faltan(paso: Paso, f: Form, op: OpcionesVenta, edicion = false): string
   return e;
 }
 
-const itemsPedido = (f: Form) => f.items.map((x) => ({ producto_id: x.producto_id, presupuesto_id: x.presupuesto_id ?? null, codigo: x.codigo, nombre: x.nombre, descripcion: x.descripcion, cantidad: entero(x.cantidad) || null, precio_unitario: parsePesos(x.precio), precio_lista: (x.es_lista ? 1 : 0) as Bit, notas_taller: x.notas_taller, adjuntos: x.adjuntos }));
+const itemsPedido = (f: Form) => f.items.map((x) => ({ id: x.id ?? 0, producto_id: x.producto_id, presupuesto_id: x.presupuesto_id ?? null, codigo: x.codigo, nombre: x.nombre, descripcion: x.descripcion, cantidad: entero(x.cantidad) || null, precio_unitario: parsePesos(x.precio), precio_lista: (x.es_lista ? 1 : 0) as Bit, notas_taller: x.notas_taller, adjuntos: x.adjuntos }));
 
 function aPedido(f: Form): VentaGuardar {
   const pago = (p: Pago): PagoGuardar => ({ medio_pago_id: Number(p.medio_pago_id), monto: parsePesos(p.monto), cuenta_bancaria_id: Number(p.cuenta_bancaria_id) || null, posnet_plan_id: Number(p.posnet_plan_id) || null, referencia: "" });
@@ -168,7 +170,7 @@ function aPedido(f: Form): VentaGuardar {
     vendedor_id: Number(f.vendedor_id) || null,
     cliente: clientePedido(f, f.cliente_id),
     items: itemsPedido(f),
-    fecha_entrega: f.fecha_entrega, tipo_entrega: f.tipo_entrega, entrega_a: f.entrega_a, descuento_pct: parseDec(f.descuento_pct.replace("%", "")), descuento: parsePesos(f.descuento), notas: f.notas,
+    fecha_entrega: f.fecha_entrega, tipo_entrega: f.tipo_entrega, entrega_a: f.entrega_a, descuento_pct: parseDec(f.descuento_pct.replace("%", "")), descuento: parsePesos(f.descuento), notas: f.notas, seguimiento: f.seguimiento,
     pagos: f.pagos.map(pago),
     credito: f.financia ? { cuotas: entero(f.credito.cuotas) || null, monto_cuota: parsePesos(f.credito.monto_cuota), recargo_pct: porc(f.credito.recargo_pct), frecuencia_cuotas: f.credito.frecuencia_cuotas, fecha_primer_vencimiento: f.credito.fecha_primer_vencimiento, referencia: f.credito.referencia } : null,
   };
@@ -190,7 +192,7 @@ export default function NuevaVenta() {
   const [error, setError] = useState("");
   const [aviso, setAviso] = useState(""); // lo que falta para seguir
   const [guardando, setGuardando] = useState(false);
-  const [hecha, setHecha] = useState<{ id: number; numero: number } | null>(null);
+  const [hecha, setHecha] = useState<Respuestas["venta/guardar"] | null>(null);
   const [mueble, setMueble] = useState<{ i: number | null; item: Item } | null>(null); // el que se edita en la ventana
   const [presupuestos, setPresupuestos] = useState(false); // la ventana para elegir uno
 
@@ -224,7 +226,7 @@ export default function NuevaVenta() {
 
   if (!puede("ventas.crear")) return <div className="empty card"><h2>Tu usuario no puede cargar ventas</h2></div>;
   if (error) return <div className="empty card"><h2>{error}</h2><Link className="btn" href="/admin/ventas/">Volver a ventas</Link></div>;
-  if (hecha) return <Guardada id={hecha.id} numero={hecha.numero} otra={() => { setHecha(null); setF(nuevo(op!, usuario?.empleado_id ?? null)); }} />;
+  if (hecha) return <Guardada v={hecha} nombre={f?.nombre ?? ""} otra={() => { setHecha(null); setF(nuevo(op!, usuario?.empleado_id ?? null)); }} />;
   if (!f || !op) return <p className="muted">Cargando…</p>;
 
   const form = f;
@@ -271,7 +273,7 @@ export default function NuevaVenta() {
             {x.foto ? <img className="thumb-lg" src={media(x.foto)} alt="" /> : <span className="thumb-lg" style={{ display: "grid", placeItems: "center", color: "var(--faint)" }}><Icono n="edit" /></span>}
             <div style={{ minWidth: 0 }}>
               <b>{entero(x.cantidad) > 1 && `${entero(x.cantidad)}× `}{x.nombre}</b>{x.codigo && <span className="small muted"> · {x.codigo}</span>}
-              <div className="small muted" style={{ overflowWrap: "anywhere" }}>{x.descripcion}</div>
+              {x.descripcion !== x.nombre && <div className="small muted" style={{ overflowWrap: "anywhere" }}>{x.descripcion}</div>}
               <div className="small"><b className="tnum">{ars(entero(x.cantidad) * plata(x.precio))}</b>{entero(x.cantidad) > 1 && <span className="muted"> ({ars(plata(x.precio))} c/u)</span>}{x.adjuntos.length > 0 && <span className="muted"> · {x.adjuntos.length} {x.adjuntos.length === 1 ? "foto" : "fotos"}</span>}</div>
             </div>
             <div className="row">
@@ -295,7 +297,7 @@ export default function NuevaVenta() {
       <title>{edicion ? "Editar venta · La Unión" : "Nueva venta · La Unión"}</title>
       <div className="page-head">
         <div><h1>{edicion ? "Editar venta" : "Nueva venta"}</h1><p>{edicion
-          ? "Cambiá el cliente, los muebles, la entrega y las notas. Los pagos no se tocan acá: se corrigen desde Pagos. Los campos con * son obligatorios."
+          ? "Cambiá el cliente, los muebles, la entrega, el anticipo o las notas. Los cobros de después se corrigen desde Pagos. Los campos con * son obligatorios."
           : "Se carga como la ficha en papel. Al guardar, recibe su número y se puede imprimir para que el cliente la firme. Los campos con * son obligatorios."}</p></div>
         {!edicion && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { if (confirm("¿Borrar todo lo cargado y empezar de nuevo?")) { setF(nuevo(op, usuario?.empleado_id ?? null)); setAviso(""); } }}>Empezar de nuevo</button>}
       </div>
@@ -537,6 +539,13 @@ function PasoPago({ f, op, cambiar, edicion }: { f: Form; op: OpcionesVenta; cam
           </> : <small>En {dirDe(f.direccion)}</small>)}
         </div>
       </div>
+      {!edicion && (
+        <div className="seg-opcion">
+          <label className="switch"><input type="checkbox" checked={f.seguimiento} onChange={(e) => cambiar({ seguimiento: e.target.checked })} /><b>Con seguimiento</b></label>
+          <p className="small muted">{f.seguimiento ? "Entra al tablero del taller y el cliente puede ver en la web cómo va su mueble, con su código."
+            : "Queda solo como venta: no aparece en el taller y el cliente no recibe código. Lo podés activar después desde la venta."}</p>
+        </div>
+      )}
       <section className="plan-pago">
         <div className="cab">
           <span className="ico"><Icono n="cash" /></span>
@@ -647,7 +656,7 @@ function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: 
       <div className="table-wrap"><table className="table">
         <thead><tr><th>Mueble</th><th className="num">Cant.</th><th className="num">Precio</th><th className="num">Subtotal</th></tr></thead>
         <tbody>{f.items.map((x) => (
-          <tr key={x.k}><td><b>{x.nombre}</b>{x.codigo && <span className="muted"> · {x.codigo}</span>}<div className="small muted">{x.descripcion}</div>{x.notas_taller && <div className="small">Taller: {x.notas_taller}</div>}</td>
+          <tr key={x.k}><td><b>{x.nombre}</b>{x.codigo && <span className="muted"> · {x.codigo}</span>}{x.descripcion !== x.nombre && <div className="small muted">{x.descripcion}</div>}{x.notas_taller && <div className="small">Taller: {x.notas_taller}</div>}</td>
             <td className="num">{entero(x.cantidad)}</td><td className="num">{ars(plata(x.precio))}</td><td className="num">{ars(entero(x.cantidad) * plata(x.precio))}</td></tr>))}
         </tbody>
       </table></div>
@@ -669,10 +678,11 @@ function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: 
         {f.financia && <><dt>Cuotas</dt><dd>{textoCuotas(c.cuotas, f.credito.frecuencia_cuotas)} de {ars(c.cuota)}{c.recargoFin > 0 && ` · total ${ars(c.totalFin)} (${ars(c.financiado)} + ${dec(porc(f.credito.recargo_pct))} %)`}{f.credito.fecha_primer_vencimiento && `, desde el ${fecha(f.credito.fecha_primer_vencimiento)}`}{f.credito.referencia && ` · Crédito Nº ${f.credito.referencia}`}</dd></>}
         {c.saldo > 0 && <><dt>Saldo</dt><dd>{ars(c.saldo)}, a cobrar después</dd></>}
         <dt>Entrega</dt><dd>{fecha(f.fecha_entrega)} · {f.tipo_entrega === "retiro" ? "Retira en el showroom" : `Envío e instalación${f.tipo === "negocio" && f.comercio.direccion.calle.trim() ? ` · ${f.entrega_a === "comercial" ? "al comercio" : "al hogar"}` : ""}`}</dd>
+        {!edicion && <><dt>Seguimiento</dt><dd>{f.seguimiento ? "Sí: entra al taller y el cliente puede ver cómo va" : "No: queda solo como venta"}</dd></>}
         {f.notas && <><dt>Notas</dt><dd>{f.notas}</dd></>}
       </dl>
       <div className="alert info"><Icono n="info" /><span>{edicion
-        ? "Al guardar, se actualizan el cliente, los muebles, la entrega y las notas de la venta. Los pagos no cambian: se corrigen desde la pestaña Pagos."
+        ? "Al guardar, se actualizan los datos de la venta. Los cobros que ya hiciste quedan como están, salvo el anticipo si lo cambiaste acá."
         : "Al guardar, la venta recibe su número, el cliente queda en la agenda con sus datos y se registran los cobros del anticipo. Después se puede imprimir la ficha para que el cliente la firme."}</span></div>
     </div>
   );
@@ -680,17 +690,19 @@ function PasoRevisar({ f, op, edicion }: { f: Form; op: OpcionesVenta; edicion: 
 
 /* ---------- guardada ---------- */
 
-function Guardada({ id, numero, otra }: { id: number; numero: number; otra: () => void }) {
+function Guardada({ v, nombre, otra }: { v: Respuestas["venta/guardar"]; nombre: string; otra: () => void }) {
   return (
     <div className="card success">
       <title>Venta registrada · La Unión</title>
       <span className="big-check"><Icono n="check" /></span>
       <h1>Venta registrada</h1>
       <p className="muted">Número de venta</p>
-      <div className="num">{numeroVenta(numero)}</div>
+      <div className="num">{numeroVenta(v.numero)}</div>
+      {v.seguimiento ? <LinkCliente numero={v.numero} codigo={v.codigo_seguimiento} nombre={nombre} conQr />
+        : <p className="muted">Sin seguimiento: no entró al taller. Lo podés activar después desde la venta.</p>}
       <div className="row" style={{ justifyContent: "center" }}>
-        <Link className="btn btn-primary btn-lg" href={`/admin/ventas/imprimir/?id=${id}`}><Icono n="print" />Imprimir la ficha</Link>
-        <Link className="btn btn-lg" href={`/admin/ventas/ver/?id=${id}`}>Ver la venta</Link>
+        <Link className="btn btn-primary btn-lg" href={`/admin/ventas/imprimir/?id=${v.id}`}><Icono n="print" />Imprimir la ficha</Link>
+        <Link className="btn btn-lg" href={`/admin/ventas/ver/?id=${v.id}`}>Ver la venta</Link>
       </div>
       <button type="button" className="btn btn-ghost" onClick={otra}><Icono n="plus" />Otra venta</button>
     </div>

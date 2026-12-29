@@ -7,9 +7,12 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, fecha, norm, numeroVenta, telefonoLindo } from "@/lib/formato";
-import { cuandoEntrega, diasHasta, saldo } from "@/lib/ventas";
+import { conSeguimiento, faltaTerminar, LISTO } from "@/lib/taller";
+import { cuandoEntrega, diasHasta, linkFabricacion, saldo } from "@/lib/ventas";
 import type { ClienteAgenda, Respuestas } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
+import { MueblesVenta } from "@/components/MueblesVenta";
+import { TextoCorto } from "@/components/TextoCorto";
 import { useAviso } from "@/components/Avisos";
 
 const FILTROS_GUARDADOS = "lu-clientes-filtros"; // se guardan al abrir uno y volver
@@ -61,7 +64,7 @@ export default function Clientes() {
     const digitos = q.replace(/\D/g, "");
     return todos.filter((c) => // la búsqueda mira todos, sin el filtro
       q.split(/\s+/).every((t) => norm(`${c.nombre} ${c.comercio ?? ""} ${c.localidad ?? ""}`).includes(t))
-      || (digitos.length >= 3 && (`${c.dni ?? ""}`.includes(digitos) || `${c.telefono ?? ""}`.includes(digitos))));
+      || (digitos.length >= 3 && (`${c.dni ?? ""}`.includes(digitos) || `${c.telefonos ?? ""}`.includes(digitos))));
   }, [datos, f]);
 
   if (!puede("ventas.crear")) return <div className="empty card"><h2>Tu usuario no puede ver los clientes</h2></div>;
@@ -102,7 +105,7 @@ export default function Clientes() {
                       <span className="semana-cuando" style={vencido ? { color: "var(--bad)" } : undefined}>{cuandoRecordar(r.recordar_el)}</span>
                       <div className="grow">
                         <Link href={`/admin/clientes/ver/?id=${r.cliente_id}`} className="cell-title" style={{ color: "inherit" }}>{r.cliente}</Link>
-                        <div style={{ overflowWrap: "anywhere" }}>{r.texto}</div>
+                        <div style={{ overflowWrap: "anywhere" }}><TextoCorto que="la nota" renglones={3}>{r.texto}</TextoCorto></div>
                         <span className="cell-sub">{r.telefono && <><a href={`https://wa.me/${r.telefono}`} target="_blank" rel="noopener" style={{ color: "var(--gold-ink)" }}>{telefonoLindo(r.telefono)}</a> · </>}Lo anotó {r.creado_por}</span>
                       </div>
                       <button type="button" className="btn btn-sm" onClick={() => hecho(r.id)}><Icono n="check" /><span className="hide-s">Hecho</span></button>
@@ -115,16 +118,21 @@ export default function Clientes() {
                 {entregas.length ? <ul className="list">{entregas.map((v) => {
                   const atrasada = diasHasta(v.fecha_entrega) < 0;
                   const cobrar = saldo(v);
+                  const sigue = conSeguimiento(v.items); // las de antes del taller no dicen qué falta
+                  const falta = faltaTerminar(v.items);
                   return (
-                    <li key={v.id}><div className="li" style={{ alignItems: "start" }}>
+                    <li key={v.id}><div className="li entrega">
                       <span className="semana-cuando" style={atrasada ? { color: "var(--bad)" } : undefined}>{cuandoEntrega(v.fecha_entrega)}</span>
                       <div className="grow">
-                        <Link href={`/admin/ventas/ver/?id=${v.id}`} className="cell-title" style={{ color: "inherit" }}>{numeroVenta(v.numero)} · {v.cliente}</Link>
-                        <div className="small">{v.muebles}</div>
+                        <TextoCorto que="el cliente" className="cell-title"><Link href={sigue ? linkFabricacion(v.id) : `/admin/ventas/ver/?id=${v.id}`} title={sigue ? "Ver la venta en Fabricación" : "Ver la venta"}>{numeroVenta(v.numero)}</Link> · <Link href={`/admin/clientes/ver/?id=${v.cliente_id}`} title="Ver la ficha del cliente">{v.cliente}</Link></TextoCorto>
                         <span className="cell-sub">{fecha(v.fecha_entrega)} · {v.tipo_entrega === "retiro" ? "Retira en el showroom" : v.localidad ?? "Envío"}{v.estado === "pausa" && " · En pausa"}</span>
                       </div>
                       {cobrar > 0 ? <span className="badge bad plain" title="Lo que falta cobrar">Cobrar {ars(cobrar)}</span>
                         : Number(v.financiado) > 0 ? <span className="badge gold plain">En cuotas</span> : <span className="badge ok plain">Pagada</span>}
+                      <div className="entrega-muebles">{!sigue ? <TextoCorto que="los muebles" className="small">{v.muebles}</TextoCorto> : <>
+                        <b className="small" style={{ color: `var(--${falta === LISTO ? "ok" : atrasada ? "bad" : "muted"})` }}>{falta}</b>
+                        <MueblesVenta venta={v.id} muebles={v.items} />
+                      </>}</div>
                     </div></li>
                   );
                 })}</ul> : <p className="small muted" style={{ padding: "0 18px 14px" }}>No hay entregas esta semana.</p>}
@@ -167,9 +175,9 @@ export default function Clientes() {
                 return (
                   <tr key={c.id} className="click" onClick={() => router.push(href)}>
                     <td className="full">
-                      <Link className="cell-title" href={href} onClick={(e) => e.stopPropagation()} style={{ textDecoration: "none", color: "inherit" }}>{c.nombre}</Link>
-                      <span className="cell-sub">{[c.dni && `DNI ${c.dni}`, c.comercio, c.localidad].filter(Boolean).join(" · ")}
-                        {c.recordatorios > 0 && <> · <span style={{ color: "var(--gold-ink)", fontWeight: 600 }}>{c.recordatorios} {c.recordatorios === 1 ? "recordatorio" : "recordatorios"}</span></>}</span>
+                      <Link className="cell-title" href={href} onClick={(e) => e.stopPropagation()} style={{ textDecoration: "none", color: "inherit" }}><TextoCorto que="el nombre del cliente">{c.nombre}</TextoCorto></Link>
+                      <span className="cell-sub"><TextoCorto que="los datos del cliente">{[c.dni && `DNI ${c.dni}`, c.comercio, c.localidad].filter(Boolean).join(" · ")}
+                        {c.recordatorios > 0 && <> · <span style={{ color: "var(--gold-ink)", fontWeight: 600 }}>{c.recordatorios} {c.recordatorios === 1 ? "recordatorio" : "recordatorios"}</span></>}</TextoCorto></span>
                     </td>
                     <td data-label="Teléfono">{c.telefono ? <a className="nowrap" href={`https://wa.me/${c.telefono}`} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}>{telefonoLindo(c.telefono)}</a> : "—"}</td>
                     <td data-label="Compras"><span className="nowrap">{c.compras} {c.compras === 1 ? "compra" : "compras"}</span>{c.ultima_compra && <span className="cell-sub">Última: {fecha(c.ultima_compra)}</span>}</td>

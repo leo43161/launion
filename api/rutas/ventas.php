@@ -13,14 +13,36 @@ const ESTADOS_CIVILES = ['soltero', 'casado', 'union_convivencial', 'divorciado'
 function ventas_listar() {
   exigir('ventas.crear');
   // ponytail: trae todas y la pantalla filtra; paginar cuando pasen de unos miles
-  salir(['ventas' => ventas_filas()]);
+  salir(['ventas' => ventas_con_muebles()]);
 }
 
-/** Las filas de la lista de ventas (VentaFila en lib/tipos.ts). $donde filtra, sobre la venta v: también las usan la ficha del cliente y la agenda. */
+/** ventas_filas, cada una con sus muebles (MuebleVenta en lib/tipos.ts): la lista de ventas, la ficha del cliente y las entregas de la semana. */
+function ventas_con_muebles($donde = '1', $params = []) {
+  $ventas = ventas_filas($donde, $params);
+  // Cada mueble con su tipo y la etapa en la que está. El tipo sale del modelo o, si es un presupuesto sin modelo, de su grupo ("Cómodas")
+  $items = consulta("SELECT i.venta_id, i.id, i.nombre, i.cantidad, i.url_foto AS foto, COALESCE(c.nombre, NULLIF(TRIM(pr.grupo), '')) AS tipo,
+      e.posicion, e.nombre AS etapa, (SELECT COUNT(*) FROM items_etapas x WHERE x.venta_item_id = i.id) AS etapas,
+      (SELECT MAX(x.terminado_en) FROM items_etapas x WHERE x.venta_item_id = i.id) AS ultimo_avance,
+      (SELECT ip.texto FROM items_problemas ip WHERE ip.venta_item_id = i.id AND ip.resuelto_en IS NULL ORDER BY ip.reportado_en DESC, ip.id DESC LIMIT 1) AS problema
+    FROM ventas_items i JOIN ventas v ON v.id = i.venta_id
+      LEFT JOIN presupuestos pr ON pr.id = i.presupuesto_id
+      LEFT JOIN productos p ON p.id = COALESCE(i.producto_id, pr.producto_id)
+      LEFT JOIN categorias c ON c.id = p.categoria_id
+      LEFT JOIN items_etapas e ON e.venta_item_id = i.id AND e.estado = 'en_curso'
+    WHERE v.estado <> 'eliminada' AND ($donde) ORDER BY i.id", $params)->fetchAll();
+  $de = [];
+  foreach ($items as $i) { $venta = $i['venta_id']; unset($i['venta_id']); $de[$venta][] = $i; }
+  foreach ($ventas as &$v) $v['items'] = $de[$v['id']] ?? [];
+  unset($v);
+  return $ventas;
+}
+
+/** Las filas de la lista de ventas (VentaFila en lib/tipos.ts). $donde filtra, sobre la venta v. */
 function ventas_filas($donde = '1', $params = []) {
-  return consulta("SELECT v.id, v.numero, v.vendido_en, v.fecha_entrega, v.tipo_entrega, v.estado, v.total, v.entregado_en, v.vendedor_id, v.cliente_id,
-      TRIM(CONCAT_WS(' ', pe.nombre, pe.apellido)) AS cliente, pe.dni,
+  return consulta("SELECT v.id, v.numero, v.codigo_seguimiento, v.vendido_en, v.fecha_entrega, v.tipo_entrega, v.estado, v.motivo_estado, v.total, v.entregado_en, v.vendedor_id, v.cliente_id,
+      TRIM(CONCAT_WS(' ', pe.nombre, pe.apellido)) AS cliente, pe.nombre AS cliente_nombre, pe.dni,
       (SELECT t.numero_completo FROM telefonos t WHERE t.persona_id = pe.id ORDER BY t.es_principal DESC, t.id LIMIT 1) AS telefono,
+      (SELECT GROUP_CONCAT(t.numero_completo SEPARATOR ' ') FROM telefonos t WHERE t.persona_id = pe.id) AS telefonos,
       (SELECT l.nombre FROM direcciones d JOIN localidades l ON l.id = d.localidad_id
         WHERE d.persona_id = pe.id AND d.tipo = 'particular' ORDER BY d.es_principal DESC, d.id DESC LIMIT 1) AS localidad,
       TRIM(CONCAT_WS(' ', pv.nombre, pv.apellido)) AS vendedor,
@@ -59,6 +81,7 @@ function venta_ver() {
       TRIM(CONCAT_WS(' ', pv.nombre, pv.apellido)) AS vendedor, " . PAGADO_SQL . ' AS pagado, ' . FINANCIADO_SQL . " AS financiado
     FROM ventas v JOIN empleados ev ON ev.id = v.vendedor_id JOIN personas pv ON pv.id = ev.persona_id WHERE v.id = ?", [$id])->fetch();
   if (!$v) fallar('No existe esa venta.', 404);
+  $v['seguimiento'] = tiene_seguimiento($id);
   $v['cliente'] = cliente_datos($v['cliente_id']);
   $v['direccion_entrega'] = direccion_ver($v['direccion_entrega_id']);
   $v['items'] = consulta('SELECT id, producto_id, presupuesto_id, codigo, nombre, descripcion, cantidad, precio_unitario, precio_lista, notas_taller, url_foto FROM ventas_items WHERE venta_id = ? ORDER BY id', [$id])->fetchAll();
@@ -279,7 +302,7 @@ function venta_comun($e) {
     // Solo lo que subió el formulario (subir con carpeta=ventas)
     $adjuntos = array_values(array_filter((array)($x['adjuntos'] ?? []), function ($u) { return is_string($u) && preg_match('#^assets/ventas/[a-f0-9]{32}\.[a-z0-9]{2,4}$#', $u); }));
     $subtotal += $fila['cantidad'] * $fila['precio_unitario'];
-    $items[] = ['fila' => $fila, 'adjuntos' => $adjuntos];
+    $items[] = ['id' => (int)($x['id'] ?? 0), 'fila' => $fila, 'adjuntos' => $adjuntos]; // id: el del mueble ya guardado, al editar
   }
   if (!$items) fallar('Agregá al menos un mueble.');
 
@@ -304,16 +327,31 @@ function direccion_entrega($d, $cliente) {
   return $d['entrega_a'] === 'comercial' && !empty($cliente['comercio_direccion_id']) ? $cliente['comercio_direccion_id'] : $cliente['direccion_id'];
 }
 
-/** Inserta los muebles de la venta y sus adjuntos. La foto es la del presupuesto o, si no tiene, la del modelo del catálogo. */
-function venta_items_insertar($venta, $items) {
+/** Guarda los muebles de la venta y sus adjuntos. La foto es la del presupuesto o, si no tiene, la del modelo del catálogo.
+    Los que ya estaban se actualizan por id, así conservan lo que cargó el taller; los que no vienen se borran, con sus etapas y problemas.
+    $seguimiento: si la venta va con seguimiento, los muebles nuevos entran al taller en su primera etapa. */
+function venta_items_guardar($venta, $items, $seguimiento) {
+  $foto = "COALESCE((SELECT NULLIF(p.url_foto, '') FROM presupuestos p WHERE p.id = ?), (SELECT pf.url FROM productos_fotos pf WHERE pf.producto_id = ? ORDER BY pf.orden LIMIT 1))";
+  $antes = consulta('SELECT id FROM ventas_items WHERE venta_id = ?', [$venta])->fetchAll(PDO::FETCH_COLUMN);
+  foreach (array_diff($antes, array_column($items, 'id')) as $id) {
+    consulta('DELETE FROM items_problemas WHERE venta_item_id = ?', [$id]); // las etapas, las fotos y los adjuntos se van solos con el mueble
+    consulta('DELETE FROM ventas_items WHERE id = ?', [$id]);
+  }
   foreach ($items as $x) {
     $f = $x['fila'];
-    consulta('INSERT INTO ventas_items (venta_id, ' . implode(', ', array_keys($f)) . ', url_foto) VALUES (?' . str_repeat(', ?', count($f)) . ",
-      COALESCE((SELECT NULLIF(p.url_foto, '') FROM presupuestos p WHERE p.id = ?), (SELECT pf.url FROM productos_fotos pf WHERE pf.producto_id = ? ORDER BY pf.orden LIMIT 1)))",
-      array_merge([$venta], array_values($f), [$f['presupuesto_id'], $f['producto_id']]));
-    $item = (int)db()->lastInsertId();
+    $item = $x['id'];
+    if ($item) {
+      if (!in_array($item, $antes, true)) fallar('Otra persona cambió los muebles de esta venta. Actualizá la página y volvé a editarla.', 409);
+      consulta('UPDATE ventas_items SET ' . implode(' = ?, ', array_keys($f)) . " = ?, url_foto = $foto WHERE id = ?", array_merge(array_values($f), [$f['presupuesto_id'], $f['producto_id'], $item]));
+      consulta('DELETE FROM ventas_items_adjuntos WHERE venta_item_id = ?', [$item]);
+    } else {
+      consulta('INSERT INTO ventas_items (venta_id, ' . implode(', ', array_keys($f)) . ', url_foto) VALUES (?' . str_repeat(', ?', count($f)) . ", $foto)",
+        array_merge([$venta], array_values($f), [$f['presupuesto_id'], $f['producto_id']]));
+      $item = (int)db()->lastInsertId();
+    }
     foreach ($x['adjuntos'] as $url) consulta('INSERT INTO ventas_items_adjuntos (venta_item_id, url, subido_por) VALUES (?, ?, ?)', [$item, $url, usuario()['id']]);
   }
+  if ($seguimiento) procedimiento('taller_etapas_crear', [$venta]);
 }
 
 /** El cobro del crédito de la casa (la financiación en cuotas) a partir del saldo a financiar ($resto) y los datos del formulario.
@@ -343,6 +381,7 @@ function venta_guardar() {
   exigir('ventas.crear');
   $e = entrada();
   $d = venta_comun($e);
+  $seguimiento = (bool)($e['seguimiento'] ?? true); // las ventas nuevas van al taller, salvo que lo destilden
 
   // Paso 4 · plan de pago (solo al crear la venta)
   $pagos = [];
@@ -367,13 +406,14 @@ function venta_guardar() {
         SELECT IFNULL(MAX(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ventas',
         [$cliente['id'], $d['vendedor'], usuario()['id'], $d['fecha_entrega'], $d['tipo_entrega'], $dir_entrega, $d['subtotal'], $d['descuento_pct'], $d['descuento'], $d['total'], $d['notas']]);
       $venta = (int)db()->lastInsertId();
-      venta_items_insertar($venta, $d['items']);
+      procedimiento('seguimiento_codigo', [$venta]); // el código con el que entra el cliente no se puede repetir
+      venta_items_guardar($venta, array_map(function ($x) { return ['id' => 0] + $x; }, $d['items']), $seguimiento);
       foreach ($pagos as $p) cobro_insertar($venta, $pagado == $d['total'] && count($pagos) === 1 ? 'pago_total' : 'anticipo', $p, $d['vendedor']);
       if ($credito) cobro_insertar($venta, 'saldo', $credito, $d['vendedor']);
       historial($venta, 'Venta registrada');
-      $numero = (int)consulta('SELECT numero FROM ventas WHERE id = ?', [$venta])->fetchColumn();
+      $guardada = consulta('SELECT id, numero, codigo_seguimiento FROM ventas WHERE id = ?', [$venta])->fetch();
       db()->commit();
-      salir(['id' => $venta, 'numero' => $numero]);
+      salir($guardada + ['seguimiento' => $seguimiento]);
     } catch (PDOException $ex) {
       db()->rollBack();
       if (!in_array($ex->errorInfo[1] ?? 0, [1062, 1213], true) || $intento === 3) throw $ex;
@@ -391,6 +431,8 @@ function venta_editar() {
   $id = (int)($e['id'] ?? 0);
   $v = consulta('SELECT v.id, v.numero, v.estado, v.vendedor_id, ' . PAGADO_SQL . ' AS pagado FROM ventas v WHERE v.id = ?', [$id])->fetch() ?: fallar('No existe esa venta.', 404);
   if (in_array($v['estado'], ['cancelada', 'eliminada'], true)) fallar('No se puede editar una venta ' . $v['estado'] . '.');
+  // Un panel abierto desde antes del taller no manda los ids: se borrarían los muebles con todo su avance
+  foreach ((array)($e['items'] ?? []) as $x) if (!isset($x['id'])) fallar('El panel se actualizó: recargá la página y volvé a editar la venta.', 409);
   $d = venta_comun($e);
 
   // Cobros actuales: los anticipos (editables acá), la financiación (editable) y lo demás (pagos del saldo hechos en Pagos, intactos).
@@ -423,9 +465,7 @@ function venta_editar() {
   $cliente = cliente_guardar((int)($d['c']['id'] ?? 0), $d['cliente_datos']);
   consulta('UPDATE ventas SET cliente_id = ?, vendedor_id = ?, fecha_entrega = ?, tipo_entrega = ?, direccion_entrega_id = ?, subtotal = ?, descuento_pct = ?, descuento = ?, total = ?, notas = ? WHERE id = ?',
     [$cliente['id'], $d['vendedor'], $d['fecha_entrega'], $d['tipo_entrega'], direccion_entrega($d, $cliente), $d['subtotal'], $d['descuento_pct'], $d['descuento'], $d['total'], $d['notas'], $id]);
-  // ponytail: borra y reinserta los muebles; el taller (etapas de cada mueble) no está hecho, así que no hay progreso que perder. Si se construye, pasar a un update por id.
-  consulta('DELETE FROM ventas_items WHERE venta_id = ?', [$id]);
-  venta_items_insertar($id, $d['items']);
+  venta_items_guardar($id, $d['items'], tiene_seguimiento($id)); // una venta sin seguimiento no entra al taller por editarla
   // Anticipos: solo si cambiaron (si no, no se tocan, para no mover plata de caja). Anular los viejos e insertar los nuevos (la caja los acomoda sola).
   if ($cambian) {
     foreach ($anticipos_viejos as $a) consulta('UPDATE cobros SET anulado_en = NOW(), anulado_por = ?, motivo_anulacion = ? WHERE id = ?', [usuario()['id'], 'Anticipo editado', (int)$a['id']]);
@@ -563,6 +603,57 @@ function venta_anular_cobro() {
   salir(['ok' => true]);
 }
 
+/** Una venta tiene seguimiento si sus muebles tienen etapas: está en el taller y el cliente la puede seguir en la web. No la tienen las de antes
+    de que existiera el taller ni las que se cargaron sin eso. */
+function tiene_seguimiento($venta) {
+  return (bool)consulta('SELECT 1 FROM items_etapas e JOIN ventas_items i ON i.id = e.venta_item_id WHERE i.venta_id = ? LIMIT 1', [$venta])->fetchColumn();
+}
+
+/** ?id=: los muebles de una venta y las etapas que le tocan a cada uno, para elegir en cuál está antes de activar el seguimiento. */
+function venta_etapas() {
+  exigir('ventas.crear');
+  $id = (int)($_GET['id'] ?? 0);
+  $muebles = consulta('SELECT id, nombre, cantidad, url_foto AS foto FROM ventas_items WHERE venta_id = ? ORDER BY id', [$id])->fetchAll() ?: fallar('No existe esa venta.', 404);
+  $etapas = procedimiento('taller_opciones', [$id])[0];
+  foreach ($muebles as &$m) {
+    $m['etapas'] = [];
+    foreach ($etapas as $x) if ($x['venta_item_id'] === $m['id']) $m['etapas'][] = ['posicion' => $x['posicion'], 'nombre' => $x['nombre']];
+  }
+  unset($m);
+  salir(['muebles' => $muebles]);
+}
+
+/** {id, activar, etapas?: [{item_id, posicion}], borrar_avance?}: le pone o le saca el seguimiento a una venta sin entregar.
+    Al activarlo, cada mueble arranca en la etapa elegida (sin elegir, en la primera). Al sacarlo se borra lo que cargó el taller: si ya hay
+    algo cargado, solo lo hace el Administrador y tiene que venir borrar_avance. */
+function venta_seguimiento() {
+  exigir('ventas.crear');
+  $e = entrada();
+  db()->beginTransaction();
+  // Se traba la venta: que nadie avance una etapa en el medio
+  $v = consulta('SELECT id, estado, entregado_en FROM ventas WHERE id = ? FOR UPDATE', [(int)($e['id'] ?? 0)])->fetch() ?: fallar('No existe esa venta.', 404);
+  if (!in_array($v['estado'], ['activa', 'pausa'], true) || $v['entregado_en']) fallar('El seguimiento se cambia solo en las ventas sin entregar.', 409);
+  $tiene = tiene_seguimiento($v['id']);
+  if (!empty($e['activar'])) {
+    if ($tiene) fallar('Esta venta ya tiene seguimiento. Actualizá la página.', 409);
+    procedimiento('taller_etapas_crear', [$v['id']]);
+    if (!tiene_seguimiento($v['id'])) fallar('No hay etapas del taller cargadas: se cargan en Configuración, Editar Etapas.', 409);
+    foreach ((array)($e['etapas'] ?? []) as $x) procedimiento('taller_ubicar', [$v['id'], (int)($x['item_id'] ?? 0), (int)($x['posicion'] ?? 0)]);
+    historial($v['id'], 'Seguimiento activado: los muebles entraron al taller');
+  } else {
+    if (!$tiene) fallar('Esta venta ya no tiene seguimiento. Actualizá la página.', 409);
+    // Lo que cargó una persona: no cuentan las etapas que se dieron por hechas al activarlo
+    $avance = consulta('SELECT 1 FROM ventas_items i WHERE i.venta_id = ? AND (EXISTS (SELECT 1 FROM items_etapas e WHERE e.venta_item_id = i.id AND e.terminado_por IS NOT NULL)
+      OR EXISTS (SELECT 1 FROM items_problemas p WHERE p.venta_item_id = i.id)) LIMIT 1', [$v['id']])->fetchColumn();
+    if ($avance && !puede('ventas.anular')) fallar('El taller ya cargó avances en esta venta: el seguimiento lo quita un administrador.', 403);
+    if ($avance && empty($e['borrar_avance'])) fallar('El taller cargó avances en esta venta y se van a borrar. Actualizá la página y volvé a probar.', 409);
+    procedimiento('taller_quitar', [$v['id']]);
+    historial($v['id'], 'Seguimiento quitado: los muebles salieron del taller' . ($avance ? ' y se borró lo que había cargado' : ''));
+  }
+  db()->commit();
+  salir(['ok' => true]);
+}
+
 /** {id, estado?, motivo?, fecha_entrega?, entregada?}: pausa, cancelación, nueva fecha de entrega o marca de entregada. */
 function venta_estado() {
   exigir('ventas.crear');
@@ -588,6 +679,10 @@ function venta_estado() {
   if (isset($e['entregada'])) {
     consulta('UPDATE ventas SET entregado_en = IF(?, NOW(), NULL) WHERE id = ?', [$e['entregada'] ? 1 : 0, $v['id']]);
     historial($v['id'], $e['entregada'] ? 'Marcada como entregada' : 'Se quitó la marca de entregada');
+    if (!$e['entregada'] && tiene_seguimiento($v['id'])) { // vuelve al tablero del taller
+      procedimiento('taller_reabrir', [$v['id']]);
+      procedimiento('taller_etapas_crear', [$v['id']]);
+    }
   }
   db()->commit();
   salir(['ok' => true]);

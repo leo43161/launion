@@ -1,6 +1,6 @@
 <?php
 /* API del panel y de la web. Se llama api/index.php?r=<ruta> y responde JSON.
-   Todas las rutas piden el token del ingreso en "Authorization: Bearer <token>", menos auth/ingresar y web (la web pública). */
+   Todas las rutas piden el token del ingreso en "Authorization: Bearer <token>", menos auth/ingresar y las de la web pública: web y seguimiento. */
 require __DIR__ . '/lib.php';
 foreach (glob(__DIR__ . '/rutas/*.php') as $archivo) require $archivo;
 
@@ -40,6 +40,14 @@ $rutas = [
   'POST venta/cobro' => 'venta_cobrar',
   'POST venta/anular-cobro' => 'venta_anular_cobro',
   'POST venta/estado' => 'venta_estado',
+  'GET venta/etapas' => 'venta_etapas',
+  'POST venta/seguimiento' => 'venta_seguimiento',
+  'GET taller' => 'taller_tablero',
+  'GET taller/venta' => 'taller_venta',
+  'POST taller/avanzar' => 'taller_avanzar',
+  'POST taller/deshacer' => 'taller_deshacer',
+  'POST taller/problema' => 'taller_problema',
+  'POST taller/problema/resolver' => 'taller_problema_resolver',
   'GET clientes' => 'clientes_buscar',
   'GET cliente' => 'cliente_ver',
   'GET clientes/agenda' => 'clientes_agenda',
@@ -58,9 +66,18 @@ $rutas = [
   'POST configuracion/cuentas' => 'configuracion_cuentas',
   'POST configuracion/posnets' => 'configuracion_posnets',
   'POST configuracion/localidades' => 'configuracion_localidades',
+  'GET configuracion/etapas' => 'etapas_ver',
+  'POST configuracion/etapas/guardar' => 'etapas_guardar',
+  'POST configuracion/etapas/quitar' => 'etapas_quitar',
+  'POST configuracion/etapas/uso' => 'etapas_uso',
+  'GET documentos' => 'documentos_listar',
+  'GET documento' => 'documento_ver',
+  'POST documento/guardar' => 'documento_guardar',
+  'POST documento/estado' => 'documento_estado',
   'GET vendedores' => 'vendedores_listar',
   'POST vendedores/guardar' => 'vendedores_guardar',
   'GET web' => 'web_catalogo',
+  'POST seguimiento' => 'seguimiento',
 ];
 $funcion = $rutas[$_SERVER['REQUEST_METHOD'] . ' ' . ($_GET['r'] ?? '')] ?? null;
 if (!$funcion) fallar('No existe esa ruta.', 404);

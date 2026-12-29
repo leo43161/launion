@@ -9,6 +9,7 @@ import { useSesion } from "@/lib/sesion";
 import { ars, fechaHora, norm, precioPresupuesto } from "@/lib/formato";
 import type { PresupuestoFila } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
+import { TextoCorto } from "@/components/TextoCorto";
 import { BotonMensaje, valoresPresupuesto } from "@/components/Mensaje";
 
 const FILTROS = "lu-presupuestos-filtros"; // se guardan al abrir uno y volver
@@ -70,14 +71,14 @@ export default function Presupuestos() {
         : !lista.length ? <div className="empty"><Icono n="calc" /><p>Todavía no hay presupuestos.</p><Link className="btn btn-primary" href="/admin/presupuestos/editar/"><Icono n="plus" />Crear el primero</Link></div>
         : !filas.length ? <div className="empty"><Icono n="search" /><p>No hay presupuestos con estos filtros.</p></div>
         : (
-          <div className="table-wrap"><table className="table cards">
+          <div className="table-wrap"><table className="table cards montos">
             <thead><tr><th style={{ width: 56 }}></th><th>Mueble</th><th className="num">Costo</th><th className="num">Precio</th><th className="num">Precio final</th><th>Modificado</th><th><span className="sr">WhatsApp</span></th></tr></thead>
             <tbody>
               {filas.map((p) => (
                 <tr key={p.id} className="click" onClick={() => router.push(`/admin/presupuestos/editar/?id=${p.id}`)}>
                   <td className="hide-m">{p.url_foto ? <img className="thumb" src={media(p.url_foto)} alt="" loading="lazy" /> : <span className="thumb" style={{ display: "grid", placeItems: "center", color: "var(--faint)" }}><Icono n="image" /></span>}</td>
                   <td className="full">
-                    <Link className="cell-title" href={`/admin/presupuestos/editar/?id=${p.id}`} onClick={(e) => e.stopPropagation()} style={{ textDecoration: "none", color: "inherit" }}>{p.nombre}</Link>
+                    <Link className="cell-title" href={`/admin/presupuestos/editar/?id=${p.id}`} onClick={(e) => e.stopPropagation()} style={{ textDecoration: "none", color: "inherit" }}><TextoCorto que="el nombre del presupuesto">{p.nombre}</TextoCorto></Link>
                     <span className="cell-sub">{p.grupo || "Sin grupo"}{p.producto && ` · Modelo: ${p.producto}`}</span>
                   </td>
                   <td data-label="Costo" className="num">{ars(p.costo)}</td>

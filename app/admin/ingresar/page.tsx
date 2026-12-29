@@ -1,7 +1,7 @@
 "use client";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
-import { useSesion } from "@/lib/sesion";
+import { inicioDe, useSesion } from "@/lib/sesion";
 import { Icono, Logo } from "@/components/Icono";
 
 export default function Pagina() {
@@ -12,13 +12,13 @@ function Ingresar() {
   const { usuario, ingresar } = useSesion();
   const router = useRouter();
   const next = useSearchParams().get("next");
-  const destino = next && next.startsWith("/admin/") && !next.startsWith("/admin/ingresar") ? next : "/admin/catalogo/";
+  const destino = next && next.startsWith("/admin/") && !next.startsWith("/admin/ingresar") ? next : null;
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [ver, setVer] = useState(false);
   const [olvido, setOlvido] = useState(false);
 
-  useEffect(() => { if (usuario) router.replace(destino); }, [usuario, router, destino]);
+  useEffect(() => { if (usuario) router.replace(destino ?? inicioDe(usuario)); }, [usuario, router, destino]);
 
   async function enviar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

@@ -1,11 +1,13 @@
 "use client";
 // Configuración del negocio para las ventas: cuentas donde entran las transferencias, posnets con sus recargos y localidades.
 // Cada lista se guarda entera. Lo que ya usa una venta no se borra: queda desactivado.
+import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useAvisoSalida } from "@/lib/salida";
 import { api } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { dec, parseDec } from "@/lib/formato";
-import type { Configuracion, TipoTarjeta } from "@/lib/tipos";
+import type { Configuracion, PlantillaEtapas, TipoTarjeta } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
 import { useAviso } from "@/components/Avisos";
 
@@ -48,6 +50,7 @@ export default function ConfiguracionPagina() {
   const [f, setF] = useState<Filas | null>(null);
   const [error, setError] = useState("");
   const [cambios, setCambios] = useState<Record<keyof Filas, boolean>>({ cuentas: false, posnets: false, localidades: false });
+  useAvisoSalida(Object.values(cambios).some(Boolean));
   const [guardando, setGuardando] = useState<keyof Filas | null>(null);
 
   useEffect(() => { api("configuracion").then((r) => setF(aFilas(r)), (e: Error) => setError(e.message)); }, []);
@@ -88,6 +91,10 @@ export default function ConfiguracionPagina() {
         <div><h1>Configuración</h1><p>Los datos del negocio que usa el formulario de venta. Lo que ya usa una venta no se borra: al quitarlo, queda desactivado.</p></div>
       </div>
       <div className="stack" style={{ maxWidth: 900 }}>
+        <section className="card card-pad spread">
+          <div><h2>Etapas del taller</h2><p className="small muted">Los pasos por los que pasa cada mueble, qué lee el cliente en cada uno y qué plantilla usa cada tipo.</p></div>
+          <Link className="btn" href="/admin/configuracion/etapas/"><Icono n="edit" />Editar Etapas</Link>
+        </section>
         <Seccion titulo="Cuentas bancarias" texto="Donde entran las transferencias y lo que liquidan los posnets." cambios={cambios.cuentas} guardando={guardando === "cuentas"}
           alGuardar={() => guardar("cuentas", () => api("configuracion/cuentas", { body: { cuentas: filas.cuentas } }))}
           agregar={<button type="button" className="btn btn-sm" onClick={() => poner({ cuentas: [...filas.cuentas, { k: nueva(), nombre: "", banco: "", titular: "", cbu_cvu: "", alias: "", activo: true }] })}><Icono n="plus" />Agregar cuenta</button>}>
@@ -175,7 +182,34 @@ export default function ConfiguracionPagina() {
             ))}
           </div>
         </Seccion>
+
+        <EtapasActuales />
       </div>
     </>
+  );
+}
+
+/** Las etapas de cada plantilla, para verlas de un vistazo; se cambian en su pantalla. */
+function EtapasActuales() {
+  const [plantillas, setPlantillas] = useState<PlantillaEtapas[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api("configuracion/etapas").then((r) => setPlantillas(r.plantillas), (e: Error) => setError(e.message)); }, []);
+  return (
+    <section className="card card-pad stack">
+      <div className="spread">
+        <div><h2>Etapas actuales del taller</h2><p className="small muted">Los pasos por los que pasa cada mueble hasta la entrega.</p></div>
+        <Link className="btn btn-primary btn-lg" href="/admin/configuracion/etapas/"><Icono n="edit" />Editar Etapas</Link>
+      </div>
+      {error ? <p className="alert bad"><Icono n="alert" /><span>No se pudieron cargar las etapas: {error}</span></p> : !plantillas ? <p className="muted">Cargando…</p> : plantillas.map((p) => (
+        <div key={p.id} className="etapas-ver">
+          <div className="spread">
+            <div><h3>{p.nombre} {!!p.es_predeterminado && <span className="badge info">La general</span>}</h3>
+              <span className="small muted">{[`${p.pasos.length} etapas`, p.en_fabricacion > 0 && `${p.en_fabricacion} ${p.en_fabricacion === 1 ? "mueble" : "muebles"} en fabricación`, p.descripcion].filter(Boolean).join(" · ")}</span></div>
+            <Link className="btn btn-sm" href={`/admin/configuracion/etapas/#plantilla-${p.id}`} aria-label={`Editar las etapas de ${p.nombre}`}><Icono n="edit" />Editar</Link>
+          </div>
+          <ol>{p.pasos.map((x, i) => <li key={x.id}><b className="tnum">{i + 1}</b>{x.nombre}</li>)}</ol>
+        </div>
+      ))}
+    </section>
   );
 }

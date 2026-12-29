@@ -15,7 +15,11 @@ const config: NextConfig = {
   // y se puede entrar también por la IP de la compu (http://<ip>:5057), desde ella o desde otra de la red
   ...(process.env.npm_lifecycle_event === "dev" && {
     allowedDevOrigins: [...Object.values(networkInterfaces()).flat().map((i) => i!.address), "unionmuebles.leonardo-dev.website"], // + túnel de Cloudflare
-    rewrites: async () => [{ source: "/api/index.php", destination: "http://localhost:8000/index.php" }],
+    rewrites: async () => [
+      { source: "/api/index.php", destination: "http://localhost:8000/index.php" },
+      // npm run iadev: las fotos que se suben en la compu (scripts/iadev-router.php)
+      ...(process.env.NEXT_PUBLIC_AMBIENTE === "IADEV" ? [{ source: "/assets/:path*", destination: "http://localhost:8000/assets/:path*" }] : []),
+    ],
   }),
 };
 

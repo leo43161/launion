@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { useSesion } from "@/lib/sesion";
+import { inicioDe, useSesion } from "@/lib/sesion";
 import { api, webPublica } from "@/lib/api";
 import { iniciales } from "@/lib/formato";
 import type { Permiso } from "@/lib/tipos";
@@ -20,12 +20,15 @@ interface ItemMenu {
 
 // Cada sección nueva se suma acá.
 const MENU: ItemMenu[] = [
+  { href: "/admin/", texto: "Inicio", icono: "home", permiso: "*" }, // el resumen: solo el Administrador
   { href: "/admin/ventas/", texto: "Ventas", icono: "orders", permiso: "ventas.crear" },
   { href: "/admin/clientes/", texto: "Clientes", icono: "users", permiso: "ventas.crear" },
   { href: "/admin/caja/", texto: "Caja", icono: "cash", permiso: "caja.usar" },
+  { href: "/admin/taller/", texto: "Taller", icono: "tool", permiso: "taller.avanzar" },
   { href: "/admin/catalogo/", texto: "Catálogo", icono: "catalog" },
   { href: "/admin/colores/", texto: "Colores", icono: "image", permiso: "catalogo.editar" },
-  { href: "/admin/presupuestos/", texto: "Presupuestos", icono: "calc" },
+  { href: "/admin/presupuestos/", texto: "Presupuestos", icono: "calc", permiso: "precios.ver" },
+  { href: "/admin/contratos/", texto: "Contratos", icono: "doc", permiso: "ventas.crear" },
   { href: "/admin/plantillas/", texto: "Plantillas", icono: "chat", permiso: "catalogo.editar" },
   { href: "/admin/vendedores/", texto: "Vendedores", icono: "link", permiso: "catalogo.editar" },
   { href: "/admin/usuarios/", texto: "Usuarios", icono: "key", permiso: "usuarios.editar" },
@@ -54,13 +57,13 @@ export function Panel({ children }: { children: ReactNode }) {
   if (!usuario) return null;
   const items = MENU.filter((m) => !m.permiso || puede(m.permiso));
   const abajo = items.slice(0, 4); // en el celular: las primeras 4 abajo y el resto en "Más"
-  const actual = (m: ItemMenu) => (ruta.startsWith(m.href) ? "page" : undefined);
+  const actual = (m: ItemMenu) => ((m.href === "/admin/" ? /^\/admin\/?$/.test(ruta) : ruta.startsWith(m.href)) ? "page" : undefined);
   const tema = <><Icono n={oscuro ? "sun" : "moon"} />{oscuro ? "Modo claro" : "Modo oscuro"}</>;
 
   return (
     <div className="app">
       <aside className="side" aria-label="Menú principal">
-        <Link className="brand" href="/admin/catalogo/"><Logo alto={34} /><span><b>La Unión</b><small>Panel interno</small></span></Link>
+        <Link className="brand" href={inicioDe(usuario)}><Logo alto={34} /><span><b>La Unión</b><small>Panel interno</small></span></Link>
         <nav className="nav">
           {items.map((m) => <Link key={m.href} href={m.href} aria-current={actual(m)}><Icono n={m.icono} /><span>{m.texto}</span></Link>)}
         </nav>
@@ -75,7 +78,7 @@ export function Panel({ children }: { children: ReactNode }) {
       </aside>
       <div className="main">
         <header className="topbar">
-          <Link className="m-brand" href="/admin/catalogo/" aria-label="Inicio"><Logo alto={30} /></Link>
+          <Link className="m-brand" href={inicioDe(usuario)} aria-label="Inicio"><Logo alto={30} /></Link>
           <div className="grow" />
           <div className="actions">
             <a className="btn btn-ghost btn-sm" href={webPublica()} target="_blank" rel="noopener" title="Abrir la web pública"><Icono n="ext" /><span className="hide-s">Ver web</span></a>

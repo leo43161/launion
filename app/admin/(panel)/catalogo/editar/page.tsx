@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ChangeEvent } from "react";
+import { useAvisoSalida } from "@/lib/salida";
 import { api, media, subir } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, fechaHora, medidas, mensajeWhatsapp, num, parseArs, precioPresupuesto } from "@/lib/formato";
@@ -89,12 +90,7 @@ function Editar() {
     }, (e: Error) => setError(e.message));
   }, [id]);
 
-  useEffect(() => {
-    if (!cambios) return;
-    const avisarSalida = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    addEventListener("beforeunload", avisarSalida);
-    return () => removeEventListener("beforeunload", avisarSalida);
-  }, [cambios]);
+  useAvisoSalida(cambios);
 
   if (!puede("catalogo.editar")) return <div className="empty card"><h2>Tu usuario no puede editar el catálogo</h2><Link className="btn" href="/admin/catalogo/">Volver al catálogo</Link></div>;
   if (error) return <div className="empty card"><h2>{error}</h2><Link className="btn" href="/admin/catalogo/">Volver al catálogo</Link></div>;

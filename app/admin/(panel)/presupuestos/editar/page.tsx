@@ -4,16 +4,20 @@
 // vuelve a /admin/ventas/nueva/?presupuesto=<id>, que lo agrega como mueble (el borrador de la venta queda en la pestaña).
 // Como en el Excel: total de un insumo = cantidad × costo unitario, y con porcentual entra solo esa parte (melamina $100.000 al 50 % = $50.000).
 // Costo = suma de esos totales, precio = costo × multiplicador.
+// Se edita de dos formas, con los mismos datos: el formulario o la planilla (components/Planilla.tsx), que se ve como el Excel.
 // El precio final se pone a mano (redondeado). El despiece no entra en el costo: da los m² de cada material para calcular la placa.
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ChangeEvent } from "react";
+import { useAvisoSalida } from "@/lib/salida";
 import { api, media, subir } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
-import { ars, dec, fechaHora, medidas, norm, parseDec, parsePesos, pesos, precioPresupuesto } from "@/lib/formato";
+import { ars, dec, fechaHora, medidas, medidasDelNombre, norm, parseDec, parsePesos, pesos, precioPresupuesto } from "@/lib/formato";
+import { corteVacio, insumoVacio, type FilaCorte, type FilaInsumo, type Formulario } from "@/lib/presupuestos";
 import type { Presupuesto, PresupuestoGuardar, Respuestas } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
 import { Modal } from "@/components/Modal";
+import { Planilla } from "@/components/Planilla";
 import { SelectConFoto } from "@/components/SelectConFoto";
 import { useAviso } from "@/components/Avisos";
 
@@ -25,31 +29,7 @@ export default function Pagina() {
 const PLACA = { ancho: 183, alto: 260 };
 const PLACA_M2 = (PLACA.ancho * PLACA.alto) / 10000;
 
-/** El formulario guarda todo como texto, como lo escribe la persona. Se convierte al calcular y al guardar. */
-interface FilaCorte { pieza: string; ancho_cm: string; alto_cm: string; cantidad: string; material: string; k: string }
-interface FilaInsumo { insumo: string; cantidad: string; costo_unitario: string; porcentaje: string; k: string }
-interface Formulario {
-  nombre: string;
-  grupo: string;
-  producto_id: string;
-  url_foto: string;
-  notas: string;
-  ancho_cm: string;
-  alto_cm: string;
-  profundidad_cm: string;
-  texto_medidas: string;
-  caracteristicas: string; // una por línea
-  multiplicador: string; // contado
-  multiplicador_lista: string;
-  precio_final: string; // contado
-  precio_final_lista: string;
-  cortes: FilaCorte[];
-  insumos: FilaInsumo[];
-}
-
-const clave = () => String(Math.random());
-const corteVacio = (): FilaCorte => ({ pieza: "", ancho_cm: "", alto_cm: "", cantidad: "1", material: "", k: clave() });
-const insumoVacio = (): FilaInsumo => ({ insumo: "", cantidad: "", costo_unitario: "", porcentaje: "", k: clave() });
+const VISTA = "lu-presupuestos-vista"; // se recuerda en esta computadora la última que se usó: "planilla" o "" (formulario)
 const NUEVO: Formulario = { nombre: "", grupo: "", producto_id: "", url_foto: "", notas: "", ancho_cm: "", alto_cm: "", profundidad_cm: "", texto_medidas: "", caracteristicas: "", multiplicador: "2,2", multiplicador_lista: "2,3", precio_final: "", precio_final_lista: "", cortes: [corteVacio()], insumos: [insumoVacio()] };
 
 const decTexto = (v: string | number | null) => (v == null ? "" : dec(v));
@@ -61,8 +41,8 @@ function aFormulario(p: Presupuesto): Formulario {
     texto_medidas: p.texto_medidas ?? "", caracteristicas: p.caracteristicas.join("\n"),
     multiplicador: dec(p.multiplicador), multiplicador_lista: dec(p.multiplicador_lista),
     precio_final: p.precio_final == null ? "" : pesos(p.precio_final), precio_final_lista: p.precio_final_lista == null ? "" : pesos(p.precio_final_lista),
-    cortes: p.cortes.length ? p.cortes.map((c) => ({ pieza: c.pieza ?? "", ancho_cm: decTexto(c.ancho_cm), alto_cm: decTexto(c.alto_cm), cantidad: String(c.cantidad), material: c.material ?? "", k: clave() })) : [corteVacio()],
-    insumos: p.insumos.length ? p.insumos.map((x) => ({ insumo: x.insumo, cantidad: dec(x.cantidad), costo_unitario: pesos(x.costo_unitario), porcentaje: decTexto(x.porcentaje), k: clave() })) : [insumoVacio()],
+    cortes: p.cortes.length ? p.cortes.map((c) => ({ ...corteVacio(), pieza: c.pieza ?? "", ancho_cm: decTexto(c.ancho_cm), alto_cm: decTexto(c.alto_cm), cantidad: String(c.cantidad), material: c.material ?? "" })) : [corteVacio()],
+    insumos: p.insumos.length ? p.insumos.map((x) => ({ ...insumoVacio(), insumo: x.insumo, cantidad: dec(x.cantidad), costo_unitario: pesos(x.costo_unitario), porcentaje: decTexto(x.porcentaje) })) : [insumoVacio()],
   };
 }
 
@@ -89,6 +69,9 @@ function Editar() {
   const [guardando, setGuardando] = useState(false);
   const [subiendo, setSubiendo] = useState("");
   const [eliminar, setEliminar] = useState(false);
+  const [planilla, setPlanilla] = useState(false);
+  useEffect(() => { try { setPlanilla(localStorage.getItem(VISTA) === "planilla"); } catch {} }, []);
+  const elegirVista = (x: boolean) => { setPlanilla(x); try { localStorage.setItem(VISTA, x ? "planilla" : ""); } catch {} };
 
   useEffect(() => {
     setP(null);
@@ -105,12 +88,7 @@ function Editar() {
     }, (e: Error) => setError(e.message));
   }, [id, copiar, producto]);
 
-  useEffect(() => {
-    if (!cambios) return;
-    const avisarSalida = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    addEventListener("beforeunload", avisarSalida);
-    return () => removeEventListener("beforeunload", avisarSalida);
-  }, [cambios]);
+  useAvisoSalida(cambios);
 
   if (error) return <div className="empty card"><h2>{error}</h2><Link className="btn" href={volver}>{venta ? "Volver a la venta" : "Volver a presupuestos"}</Link></div>;
   if (!p || !otros || !catalogo) return <p className="muted">Cargando…</p>;
@@ -190,7 +168,7 @@ function Editar() {
       ancho_cm: cmInt(p.ancho_cm),
       alto_cm: cmInt(p.alto_cm),
       profundidad_cm: cmInt(p.profundidad_cm),
-      texto_medidas: p.texto_medidas,
+      texto_medidas: p.texto_medidas.trim() || (p.ancho_cm || p.alto_cm || p.profundidad_cm ? "" : medidasDelNombre(p.nombre)), // "COMODA 80-90-40": las ven el taller y el cliente
       caracteristicas: p.caracteristicas.split("\n").map((s) => s.trim()).filter(Boolean),
       multiplicador,
       multiplicador_lista: multiplicadorLista,
@@ -246,10 +224,21 @@ function Editar() {
         </div>
       </div>
 
+      <div className="pl-vistas">
+        <div className="seg" role="group" aria-label="Cómo ver el presupuesto">
+          <button type="button" aria-pressed={!planilla} onClick={() => elegirVista(false)}>Formulario</button>
+          <button type="button" aria-pressed={planilla} onClick={() => elegirVista(true)}>Planilla (como el Excel)</button>
+        </div>
+        <span className="small muted">Son los mismos datos: podés pasar de una a otra sin perder nada.</span>
+      </div>
+
+      {planilla && <Planilla p={p} cambiar={cambiar} conocidos={otros.insumos} materiales={materiales} totales={conPorcentaje} costo={costo} precio={precio} precioLista={precioLista} subiendo={subiendo} subirFoto={subirFoto} />}
+      {planilla && <h2 className="pl-mas">Más datos <small className="muted">Opcional: para ordenar la lista y para el mensaje de WhatsApp</small></h2>}
+
       <form className="cat-form pres" noValidate onSubmit={(e) => { e.preventDefault(); guardar(); }}>
         <div className="stack">
           <section className="card card-pad stack">
-            <label className="field"><span>Mueble *</span><input className="input" required placeholder="Ej: Cómoda 4 cajones 80-90-40 todo blanco aglomerado" {...campo("nombre")} /></label>
+            {!planilla && <label className="field"><span>Mueble *</span><input className="input" required placeholder="Ej: Cómoda 4 cajones 80-90-40 todo blanco aglomerado" {...campo("nombre")} /></label>}
             <label className="field"><span>Grupo</span>
               <input className="input" list="grupos" placeholder="Ej: Cómodas" {...campo("grupo")} />
               <datalist id="grupos">{grupos.map((g) => <option key={g} value={g!} />)}</datalist>
@@ -269,13 +258,14 @@ function Editar() {
               <label className="field"><span>Alto (cm)</span><input className="input" inputMode="numeric" placeholder="90" {...campo("alto_cm")} /></label>
               <label className="field"><span>Profundidad (cm)</span><input className="input" inputMode="numeric" placeholder="40" {...campo("profundidad_cm")} /></label>
             </div>
-            <label className="field"><span>Si no tiene medidas fijas (opcional)</span><input className="input" placeholder="Ej: medidas a consultar" {...campo("texto_medidas")} /></label>
+            <label className="field"><span>Si no tiene medidas fijas (opcional)</span><input className="input" placeholder={medidasDelNombre(p.nombre) || "Ej: medidas a consultar"} {...campo("texto_medidas")} />
+              {medidasDelNombre(p.nombre) && !p.texto_medidas && !(p.ancho_cm || p.alto_cm || p.profundidad_cm) && <small>Si no cargás ninguna, se usan las del nombre: {medidasDelNombre(p.nombre)}.</small>}</label>
             <label className="field"><span>Características (una por línea)</span>
               <textarea className="textarea" rows={4} placeholder={"8 cajones amplios\nTapas de cajones en color blanco\nEstructura en color a elección"} {...campo("caracteristicas")} />
               <small>Cada una sale con ✔️ en el mensaje. Si lo dejás vacío y hay un modelo vinculado, se usan las de ese modelo.</small></label>
           </section>
 
-          <section className="card card-pad stack">
+          {!planilla && <section className="card card-pad stack">
             <div className="spread"><h2>Insumos</h2><span className="small muted">Total = cantidad × costo unitario. Con porcentual, entra esa parte (vacío = 100 %).</span></div>
             <div className="lineas insumos">
               <div className="ln cab" aria-hidden="true">
@@ -307,9 +297,9 @@ function Editar() {
               <button type="button" className="btn btn-sm" onClick={() => cambiar({ insumos: [...p.insumos, insumoVacio()] })}><Icono n="plus" />Agregar insumo</button>
               <span>Costo <b className="tnum" style={{ marginLeft: 8 }}>{ars(costo)}</b></span>
             </div>
-          </section>
+          </section>}
 
-          <section className="card card-pad stack">
+          {!planilla && <section className="card card-pad stack">
             <div className="spread"><h2>Despiece</h2><span className="small muted">Medidas en cm</span></div>
             <div className="lineas cortes">
               <div className="ln cab" aria-hidden="true"><span style={{ gridArea: "p" }}>Pieza</span><span style={{ gridArea: "a" }}>Ancho</span><span style={{ gridArea: "h" }}>Alto</span><span style={{ gridArea: "c" }}>Cant.</span><span style={{ gridArea: "m" }}>Material</span><span style={{ gridArea: "s" }} className="tot">m²</span></div>
@@ -336,11 +326,11 @@ function Editar() {
                 <small className="muted">Placas de {PLACA.ancho} × {PLACA.alto} cm ({dec(Math.round(PLACA_M2 * 100) / 100)} m²), sin contar el desperdicio del corte. Es la cantidad que va en el insumo (ej: melamina 0,65).</small>
               </div>
             )}
-          </section>
+          </section>}
         </div>
 
         <div className="stack">
-          <section className="card card-pad stack">
+          {!planilla && <section className="card card-pad stack">
             <h2>Foto del mueble</h2>
             <label className="photo-pick">
               {p.url_foto ? <img src={media(p.url_foto)} alt="Foto del mueble" /> : <><Icono n="upload" /><span>Subir una foto</span></>}
@@ -348,9 +338,9 @@ function Editar() {
             </label>
             {p.url_foto && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} onClick={() => cambiar({ url_foto: "" })}><Icono n="trash" />Quitar foto</button>}
             {subiendo && <p className="small" role="status">{subiendo}</p>}
-          </section>
+          </section>}
 
-          <section className="card card-pad stack summary">
+          {!planilla && <section className="card card-pad stack summary">
             <h2>Precio</h2>
             <dl><dt>Costo</dt><dd>{ars(costo)}</dd></dl>
 
@@ -382,7 +372,7 @@ function Editar() {
               </label>
             </div>
             <small className="muted">Contado es el precio al contado; lista, el de la lista (para financiar o pagar con tarjeta). En la venta se elige cuál lleva cada mueble.</small>
-          </section>
+          </section>}
 
           <section className="card card-pad stack">
             <label className="field"><span>Notas</span><textarea className="textarea" rows={3} placeholder="Ej: colores a elección, herrajes especiales…" {...campo("notas")} /></label>

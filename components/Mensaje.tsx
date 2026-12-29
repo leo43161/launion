@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, media, webPublica } from "@/lib/api";
 import { ars, medidas, precioPresupuesto } from "@/lib/formato";
-import { armarMensaje, LUGARES, sirve, type Donde, type Valores } from "@/lib/plantillas";
+import { armarMensaje, LUGARES, quedaCortado, sinPrecio, sirve, type Donde, type Valores } from "@/lib/plantillas";
 import { useSesion } from "@/lib/sesion";
 import type { Categoria, Plantilla, PresupuestoFila, Producto } from "@/lib/tipos";
 import { precioTexto } from "@/lib/web";
@@ -82,7 +82,7 @@ function VentanaMensaje({ valores, donde, telefono, alCerrar }:
   { valores: () => Valores | Promise<Valores>; donde: Donde; telefono?: string; alCerrar: () => void }) {
   const { usuario, puede } = useSesion();
   const avisar = useAviso();
-  const [datos, setDatos] = useState<{ plantillas: Plantilla[]; valores: Valores } | null>(null);
+  const [datos, setDatos] = useState<{ plantillas: Plantilla[]; otras: Plantilla[]; valores: Valores; sinDeuda: boolean } | null>(null);
   const [error, setError] = useState("");
   const [elegida, setElegida] = useState<number | null>(null);
   const [texto, setTexto] = useState("");
@@ -94,8 +94,9 @@ function VentanaMensaje({ valores, donde, telefono, alCerrar }:
   };
   useEffect(() => {
     Promise.all([api("plantillas"), valores()]).then(([r, v]) => {
-      const lista = r.plantillas.filter((x) => sirve(x.texto, donde));
-      setDatos({ plantillas: lista, valores: v });
+      const deAca = r.plantillas.filter((x) => sirve(x.texto, donde));
+      const lista = deAca.filter((x) => !quedaCortado(x.texto, v)); // las de "te queda un saldo de…" no van si no debe nada
+      setDatos({ plantillas: lista, otras: r.plantillas.filter((x) => !deAca.includes(x)), valores: v, sinDeuda: lista.length < deAca.length });
       let ultima: string | null = null;
       try { ultima = localStorage.getItem(ULTIMA); } catch {}
       const pl = lista.find((x) => String(x.id) === ultima) ?? lista[0];
@@ -108,6 +109,19 @@ function VentanaMensaje({ valores, donde, telefono, alCerrar }:
     () => avisar("No se pudo copiar: seleccioná el texto y copialo a mano.", { tono: "bad" })
   );
 
+  const actual = datos?.plantillas.find((x) => x.id === elegida);
+  const enBlanco = actual && datos ? sinPrecio(actual.texto, datos.valores).filter((r) => texto.split("\n").includes(r)) : []; // al escribirlos, el aviso se va
+  // Las que no salen acá, con dónde salen: si no, parece que se perdieron
+  const otras = !!datos?.otras.length && (
+    <div className="small muted">
+      <p>{datos.plantillas.length ? "No salen acá" : `Tus plantillas no salen en ${LUGARES[donde]}`} porque usan datos de otra parte:</p>
+      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{datos.otras.map((x) => {
+        const en = (Object.keys(LUGARES) as Donde[]).filter((d) => sirve(x.texto, d)).map((d) => LUGARES[d]);
+        return <li key={x.id}><b>{x.nombre}</b>: {en.length ? `sale en ${en.join(" y ")}` : "mezcla datos de lugares distintos"}</li>;
+      })}</ul>
+    </div>
+  );
+
   return (
     <Modal titulo="Mensaje por WhatsApp" alCerrar={alCerrar}
       pie={texto && <>
@@ -116,7 +130,8 @@ function VentanaMensaje({ valores, donde, telefono, alCerrar }:
       </>}>
       {error ? <p>{error}</p> : !datos ? <p className="muted">Cargando…</p> : !datos.plantillas.length ? (
         <div className="stack">
-          <p className="muted">Todavía no hay plantillas para {LUGARES[donde]}.</p>
+          {(datos.sinDeuda || !otras) && <p className="muted">{datos.sinDeuda ? `Las plantillas que tenés acá hablan de ${donde === "venta" ? "un saldo o de un seguimiento que esta venta no tiene" : "un saldo, y no debe nada"}.` : "Todavía no hay plantillas."}</p>}
+          {!datos.sinDeuda && otras}
           {puede("catalogo.editar") && <Link className="btn" href="/admin/plantillas/" style={{ justifySelf: "start" }}><Icono n="plus" />Crear una plantilla</Link>}
         </div>
       ) : (
@@ -124,10 +139,12 @@ function VentanaMensaje({ valores, donde, telefono, alCerrar }:
           <div className="chips" role="group" aria-label="Plantillas">
             {datos.plantillas.map((pl) => <button key={pl.id} type="button" className="chip" aria-pressed={elegida === pl.id} onClick={() => usar(pl, datos.valores)}>{pl.nombre}</button>)}
           </div>
+          {enBlanco.length > 0 && <p className="alert warn"><Icono n="alert" /><span>{enBlanco.length === 1 ? "Hay un renglón sin el precio: escribilo" : `Hay ${enBlanco.length} renglones sin el precio: escribilos`} en el mensaje antes de mandarlo.</span></p>}
           <label className="field"><span>Mensaje</span>
             <textarea className="textarea" rows={12} value={texto} onChange={(e) => setTexto(e.target.value)} />
             <small>Podés cambiarlo antes de mandarlo. {telefono ? "WhatsApp abre el chat del cliente." : "Al abrir WhatsApp, elegís a quién."}</small>
           </label>
+          {otras}
         </div>
       )}
     </Modal>
