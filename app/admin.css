@@ -534,6 +534,7 @@ a.li:hover { background: var(--surface-2); }
   .modal-root { place-items: end center; padding: 0; }
   .modal, .modal.wide { width: 100%; border-radius: 18px 18px 0 0; max-height: 92vh; padding-bottom: env(safe-area-inset-bottom, 0px); }
   .toasts { bottom: calc(var(--bottom-nav) + 16px + env(safe-area-inset-bottom, 0px)); }
+  body:has(.modal-root) .toasts { top: calc(32px + env(safe-area-inset-top, 0px)); bottom: auto; } /* las ventanas se abren desde abajo: el aviso va arriba para no taparlas */
 
   /* tablas → tarjetas */
   .table.cards thead { display: none; }
