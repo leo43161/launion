@@ -11,6 +11,8 @@ export type Catalogo = {
 
 export const PUBLICOS: Record<Publico, string> = { casa: "Para tu casa", negocio: "Para tu negocio" };
 export const TELEFONO = "5493812194874"; // el de la mueblería, sin link de vendedor
+/** Colores elegidos (claro, gris u oscuro): va en un <script> antes de pintar, para que la página no parpadee. */
+export const TEMA = `try{var t=localStorage.getItem("lu-theme");if(t==="gris"||t==="oscuro")document.documentElement.setAttribute("data-theme",t)}catch(e){}`;
 
 /** Qué ambientes se sugieren en el listado después de cada uno ("Combina bien"). */
 const RELACIONADOS: Record<string, string[]> = {

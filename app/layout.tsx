@@ -17,10 +17,10 @@ export default function Raiz({ children }: { children: ReactNode }) {
       </head>
       <body>
         {children}
-        {process.env.LU_ENTORNO === "dev" && (
-          <div style={{ position: "fixed", bottom: 4, right: 4, zIndex: 9999, pointerEvents: "none",
-            background: "#713600", color: "#fff", padding: "3px 8px", font: "bold 12px system-ui", borderRadius: 5 }}>
-            DEV · Datos de prueba
+        {/* Solo en npm run iadev: para no confundirla con la web de pruebas ni con la real */}
+        {process.env.NEXT_PUBLIC_AMBIENTE && (
+          <div className="ambiente" style={{ position: "fixed", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 999, pointerEvents: "none", background: "#2F5D8A", color: "#fff", font: "700 11px/1 system-ui, sans-serif", letterSpacing: ".06em", padding: "5px 10px", borderRadius: 999 }}>
+            {process.env.NEXT_PUBLIC_AMBIENTE} · base local
           </div>
         )}
       </body>

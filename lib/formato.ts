@@ -25,6 +25,13 @@ export function medidas(p: Medidas): string {
   return partes.length ? partes.join(" × ") + " cm" : p.texto_medidas || "";
 }
 
+/** Las medidas que vienen en el nombre, como en la planilla: "COMODA 80-90-40 BLANCA" o "VAJILLERO 190X80X36" → "80 × 90 × 40 cm".
+ *  En el orden en que están escritas (en los verticales va primero el alto), por eso van como texto y no como ancho, alto y profundidad. */
+export function medidasDelNombre(nombre: string): string {
+  const m = nombre.match(/(?<!\d)(\d{2,3})\s*[-xX×]\s*(\d{2,3})\s*[-xX×]\s*(\d{2,3})(?!\d)/);
+  return m ? `${m[1]} × ${m[2]} × ${m[3]} cm` : "";
+}
+
 /** Mensaje de WhatsApp que arma la web cuando el producto no tiene uno propio. */
 export function mensajeWhatsapp(p: Medidas & { nombre: string; detalle_medidas: string | null }): string {
   const med = [p.ancho_cm && `Frente ${p.ancho_cm} cm`, p.alto_cm && `Alto ${p.alto_cm} cm`, p.profundidad_cm && `Profundidad ${p.profundidad_cm} cm`, p.diametro_cm && `Diámetro ${p.diametro_cm} cm`]

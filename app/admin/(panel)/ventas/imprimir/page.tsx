@@ -8,10 +8,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { api, media } from "@/lib/api";
-import { ars, dec, fecha, norm, numeroVenta, telefonoLindo } from "@/lib/formato";
-import { CONCEPTO, ESTADO_CIVIL, FRECUENCIA, direccionTexto, entregaDonde, saldo } from "@/lib/ventas";
+import { ars, dec, fecha, medidas, norm, numeroVenta, telefonoLindo } from "@/lib/formato";
+import { CONCEPTO, ESTADO_CIVIL, FRECUENCIA, direccionTexto, entregaDonde, linkSeguimiento, paginaSeguimiento, saldo } from "@/lib/ventas";
 import type { Direccion, Presupuesto, Venta } from "@/lib/tipos";
 import { Icono, Logo } from "@/components/Icono";
+import { Qr } from "@/components/Qr";
 
 export default function Pagina() {
   return <Suspense><Imprimir /></Suspense>;
@@ -101,7 +102,7 @@ function Ficha({ v }: { v: Venta }) {
       <table>
         <thead><tr><th>Código</th><th>Descripción</th><th className="num">Cant.</th><th className="num">Precio</th><th className="num">Subtotal</th></tr></thead>
         <tbody>
-          {v.items.map((x) => <tr key={x.id}><td>{x.codigo}</td><td><b>{x.nombre}</b>{x.descripcion && <div>{x.descripcion}</div>}</td><td className="num">{x.cantidad}</td><td className="num">{ars(x.precio_unitario)}<div style={{ fontSize: 10, color: "#555" }}>{x.precio_lista ? "precio de lista" : "precio de contado"}</div></td><td className="num">{ars(x.cantidad * Number(x.precio_unitario))}</td></tr>)}
+          {v.items.map((x) => <tr key={x.id}><td>{x.codigo}</td><td><b>{x.nombre}</b>{x.descripcion && x.descripcion !== x.nombre && <div>{x.descripcion}</div>}</td><td className="num">{x.cantidad}</td><td className="num">{ars(x.precio_unitario)}<div style={{ fontSize: 10, color: "#555" }}>{x.precio_lista ? "precio de lista" : "precio de contado"}</div></td><td className="num">{ars(x.cantidad * Number(x.precio_unitario))}</td></tr>)}
           {(Number(v.descuento_pct) > 0 || Number(v.descuento) > 0) && <tr><td colSpan={4} className="num">Subtotal</td><td className="num">{ars(v.subtotal)}</td></tr>}
           {Number(v.descuento_pct) > 0 && <tr><td colSpan={4} className="num">Descuento {dec(v.descuento_pct)} %</td><td className="num">− {ars(Math.round(Number(v.subtotal) * Number(v.descuento_pct)) / 100)}</td></tr>}
           {Number(v.descuento) > 0 && <tr><td colSpan={4} className="num">Descuento</td><td className="num">− {ars(v.descuento)}</td></tr>}
@@ -148,6 +149,10 @@ function Ficha({ v }: { v: Venta }) {
         {v.notas && <D t="Notas" ancho>{v.notas}</D>}
       </div>
 
+      {v.seguimiento && <div className="seguimiento">
+        <Qr texto={linkSeguimiento(v.codigo_seguimiento)} titulo={`Código QR del seguimiento ${v.codigo_seguimiento}`} lado={104} />
+        <div><b>Mirá cómo va tu mueble</b><br />Escaneá el QR con la cámara del celular, o entrá a {paginaSeguimiento().replace(/^https?:\/\/|\/$/g, "")} con el código <b className="cod">{v.codigo_seguimiento}</b></div>
+      </div>}
       <div className="firmas"><div>Firma del cliente</div><div>Aclaración y DNI</div><div>Firma del vendedor</div></div>
     </article>
   );
@@ -160,6 +165,7 @@ function Taller({ v, presus }: { v: Venta; presus: Record<number, Presupuesto> }
       {v.items.map((item, i) => {
         const p = item.presupuesto_id ? presus[item.presupuesto_id] : null;
         const foto = item.url_foto ? media(item.url_foto) : null;
+        const med = p && medidas({ ...p, diametro_cm: null });
         return (
           <article key={item.id} className="print-page ficha" style={i > 0 ? { breakBefore: "page" } : undefined}>
             <header className="wo-head">
@@ -170,12 +176,13 @@ function Taller({ v, presus }: { v: Venta; presus: Record<number, Presupuesto> }
                 </div>
                 <h1 style={{ fontSize: 20, margin: "0 0 6px" }}>{item.cantidad > 1 && `${item.cantidad}× `}{item.nombre}</h1>
                 {item.codigo && <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Código:</span><b>{item.codigo}</b></div>}
+                {med && <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Medidas:</span><b>{med}</b></div>}
                 <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Entrega:</span><b>{fecha(v.fecha_entrega)}</b></div>
                 <div style={{ display: "flex", gap: 6 }}><span style={{ color: "#555" }}>Envío:</span><b>{v.tipo_entrega === "retiro" ? "Retira en el showroom" : v.direccion_entrega ? `${entregaDonde(v.direccion_entrega)} · ${direccionTexto(v.direccion_entrega)}` : "Envío e instalación"}</b></div>
               </div>
               {foto && <img src={foto} alt="" style={{ width: 150, maxHeight: 150, objectFit: "contain", border: "1px solid #ccc", borderRadius: 6 }} />}
             </header>
-            {p ? <InsumosYDespiece p={p} /> : <p className="muted">Sin presupuesto vinculado: no hay insumos ni despiece para este mueble.</p>}
+            {p ? <InsumosYDespiece p={p} cantidad={item.cantidad} /> : <p className="muted">Sin presupuesto vinculado: no hay insumos ni despiece para este mueble.</p>}
             <h2>Notas para el taller</h2>
             <div style={{ border: "1px solid #bbb", borderRadius: 8, padding: 10, minHeight: 80, whiteSpace: "pre-wrap" }}>{item.notas_taller || "—"}</div>
           </article>
@@ -185,8 +192,10 @@ function Taller({ v, presus }: { v: Venta; presus: Record<number, Presupuesto> }
   );
 }
 
-/** Las dos tablas del presupuesto: insumos (con el total por fila) y despiece (con los m² y placas por material). */
-function InsumosYDespiece({ p }: { p: Presupuesto }) {
+/** Las dos tablas del presupuesto: insumos (con el total por fila) y despiece (con los m² y placas por material). Son siempre de un
+ *  mueble: si se vendieron varios, lo dice, para que no corten material para uno solo. */
+function InsumosYDespiece({ p, cantidad }: { p: Presupuesto; cantidad: number }) {
+  const porUno = cantidad > 1 && <> · para 1 mueble (hay que hacer {cantidad})</>;
   const conPorc = p.insumos.map((x) => {
     const total = num(x.cantidad) * num(x.costo_unitario);
     return x.porcentaje == null ? total : (total * num(x.porcentaje)) / 100;
@@ -201,7 +210,7 @@ function InsumosYDespiece({ p }: { p: Presupuesto }) {
   });
   return (
     <>
-      <h2>Insumos</h2>
+      <h2>Insumos{porUno}</h2>
       {p.insumos.length ? (
         <table>
           <thead><tr><th className="num">Cant.</th><th>Insumo</th><th className="num">Costo unit.</th><th className="num">Porc.</th><th className="num">Total</th></tr></thead>
@@ -215,7 +224,7 @@ function InsumosYDespiece({ p }: { p: Presupuesto }) {
         </table>
       ) : <p className="muted">Sin insumos cargados.</p>}
 
-      <h2>Despiece</h2>
+      <h2>Despiece{porUno}</h2>
       {p.cortes.length ? (
         <table>
           <thead><tr><th>Pieza</th><th className="num">Ancho</th><th className="num">Alto</th><th className="num">Cant.</th><th>Material</th><th className="num">m²</th></tr></thead>

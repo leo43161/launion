@@ -9,6 +9,7 @@ import { useSesion } from "@/lib/sesion";
 import { ars, medidas, norm } from "@/lib/formato";
 import type { Categoria, Pedidos, Producto, ProductoFila, Respuestas } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
+import { TextoCorto } from "@/components/TextoCorto";
 import { BotonMensaje, valoresModelo } from "@/components/Mensaje";
 import { Modal } from "@/components/Modal";
 import { useAviso } from "@/components/Avisos";
@@ -131,7 +132,7 @@ export default function Catalogo() {
                 <tr key={p.id} className={p.eliminado ? "" : "click"} onClick={() => !p.eliminado && abrir(p)}>
                   <td className="hide-m">{p.foto ? <img className="thumb" src={media(p.foto)} alt="" loading="lazy" /> : <span className="thumb" style={{ display: "grid", placeItems: "center", color: "var(--warn)" }}><Icono n="image" /></span>}</td>
                   <td className="full">
-                    <span className="cell-title">{p.nombre}</span>
+                    <TextoCorto que="el nombre del modelo" className="cell-title">{p.nombre}</TextoCorto>
                     <span className="cell-sub">{tipoDe(p)}{p.codigo && ` · Cód. ${p.codigo}`}{p.destacado ? " · Destacado" : ""}{p.tiene_video ? " · Video" : ""}</span>
                   </td>
                   <td data-label="Ambiente"><span className="small">{cat.get(ambienteDe(p))?.nombre}</span></td>

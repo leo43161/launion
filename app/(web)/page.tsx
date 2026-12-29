@@ -436,7 +436,7 @@ export default function Web() {
 
       <header id="top" className={`sticky top-[env(safe-area-inset-top,0px)] z-40 bg-[color-mix(in_srgb,var(--bg)_90%,transparent)] backdrop-blur-[14px] backdrop-saturate-[1.3] border-b border-line transition-transform duration-[.35s] ease-[cubic-bezier(.2,.8,.2,1)] ${navOculta ? "max-lg:-translate-y-[110%]" : ""}`}>
         <div className={WRAP}>
-          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5 h-[60px] lg:grid-cols-[auto_minmax(280px,560px)_1fr] lg:h-[72px] lg:gap-6">
+          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5 h-[60px] lg:grid-cols-[auto_minmax(180px,560px)_1fr] lg:h-[72px] lg:gap-6">
             <div className="flex items-center gap-0.5">
               <button className={`${BTN_ICONO} lg:hidden`} aria-label="Abrir menú" onClick={() => abrirCajon()}><I n="menu" /></button>
               <button className="relative cursor-pointer flex items-center gap-2.5" aria-label="La Unión Muebles, ir al inicio" onClick={() => irInicio()}>
@@ -449,6 +449,8 @@ export default function Web() {
               <Buscador id="q1" placeholder={navidad ? NAVIDAD.BUSCADOR : "¿Qué estás buscando? Ej: cómoda, mesa de luz…"} valor={busqueda} cambiar={setBusqueda} enviar={buscar} />
             </div>
             <div className="flex items-center gap-0.5 col-start-3 justify-end lg:gap-2">
+              {/* Relativo, para que también ande en /dev/ y desde un link de vendedor; y no <Link>, para que cargue la página entera: ver app/seguimiento/layout.tsx */}
+              <a className={`${BTN_SM} max-lg:px-3.5 max-lg:text-[13px] lg:order-1 lg:min-h-[46px]`} href="seguimiento/">Seguí tu mueble</a>
               <button className={`${BTN_ICONO} lg:hidden`} aria-label="Buscar" onClick={() => abrirCajon(true)}><I n="search" /></button>
               <button className="flex items-center gap-1.5 h-11 px-2.5 rounded-full border-0 bg-transparent cursor-pointer text-ink text-[13px] font-semibold hover:bg-surface-2"
                 aria-label="Cambiar colores de la página" onClick={() => setTema(TEMAS[(TEMAS.findIndex((x) => x[0] === document.documentElement.getAttribute("data-theme")) + 1) % TEMAS.length][0], true)}>
@@ -457,7 +459,7 @@ export default function Web() {
               </button>
               <div className="hidden lg:contents">
                 <a className={BTN_ICONO} target="_blank" rel="noopener" href={wa("Hola! Quisiera más información.")} aria-label="Escribir por WhatsApp"><I n="chat" /></a>
-                <a className={`${BTN_ORO_SM} lg:min-h-[46px]`} target="_blank" rel="noopener" href={wa("Hola La Unión! Quiero pedir un presupuesto.")}>Pedir presupuesto</a>
+                <a className={`${BTN_ORO_SM} lg:order-2 lg:min-h-[46px]`} target="_blank" rel="noopener" href={wa("Hola La Unión! Quiero pedir un presupuesto.")}>Pedir presupuesto</a>
               </div>
             </div>
           </div>
@@ -844,7 +846,7 @@ export default function Web() {
             <button onClick={() => irInicio("#contacto")}>Dónde estamos</button>
             <button onClick={() => irInicio("#proyectos")}>Trabajos a medida</button>
             <button onClick={irColores}>Colores</button>
-            <a className="cursor-pointer text-gold-ink font-semibold" href="/seguimiento/">Seguí tu pedido</a>
+            <a className="cursor-pointer text-gold-ink font-semibold" href="seguimiento/">Seguí tu mueble</a>
           </div>
           <small className="text-[13px] text-muted">© 2026 La Unión Muebles. Fotos de trabajos reales del taller.</small>
         </div>

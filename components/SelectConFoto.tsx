@@ -21,11 +21,12 @@ interface Props {
   etiqueta: string;
   vacio?: string; // la opción para no elegir ninguna
   buscar?: string; // placeholder del buscador
+  fotos?: boolean; // false: solo texto
 }
 
 const Foto = ({ o }: { o: OpcionFoto }) => (o.foto ? <img className="thumb" src={media(o.foto)} alt="" loading="lazy" /> : <span className="thumb"><Icono n="image" /></span>);
 
-export function SelectConFoto({ opciones, valor, alCambiar, etiqueta, vacio = "Ninguno", buscar = "Buscar…" }: Props) {
+export function SelectConFoto({ opciones, valor, alCambiar, etiqueta, vacio = "Ninguno", buscar = "Buscar…", fotos = true }: Props) {
   const [abierto, setAbierto] = useState(false);
   const [q, setQ] = useState("");
   const [activo, setActivo] = useState(0);
@@ -59,7 +60,7 @@ export function SelectConFoto({ opciones, valor, alCambiar, etiqueta, vacio = "N
       <button type="button" ref={boton} className="select combo-btn" aria-haspopup="listbox" aria-expanded={abierto} aria-label={`${etiqueta}: ${elegida?.texto ?? vacio}`}
         onClick={() => (abierto ? setAbierto(false) : abrir())}
         onKeyDown={(e) => { if (e.key === "ArrowDown" && !abierto) { e.preventDefault(); abrir(); } }}>
-        {elegida ? <><Foto o={elegida} /><span className="grow combo-txt"><b>{elegida.texto}</b>{elegida.detalle && <small>{elegida.detalle}</small>}</span></> : <span className="grow muted">{vacio}</span>}
+        {elegida ? <>{fotos && <Foto o={elegida} />}<span className="grow combo-txt"><b>{elegida.texto}</b>{elegida.detalle && <small>{elegida.detalle}</small>}</span></> : <span className="grow muted">{vacio}</span>}
         <Icono n="right" />
       </button>
       {abierto && (
@@ -79,7 +80,7 @@ export function SelectConFoto({ opciones, valor, alCambiar, etiqueta, vacio = "N
                 {o.grupo && o.grupo !== lista[i - 1]?.grupo && <li role="presentation" className="combo-grupo">{o.grupo}</li>}
                 <li id={`${id}-${i}`} role="option" aria-selected={o.valor === valor} className={i === activo ? "on" : undefined}
                   onPointerEnter={() => setActivo(i)} onClick={() => elegir(o)}>
-                  {o.valor ? <Foto o={o} /> : null}
+                  {o.valor && fotos ? <Foto o={o} /> : null}
                   <span className="grow combo-txt">{o.valor ? <b>{o.texto}</b> : <span className="muted">{o.texto}</span>}{o.detalle && <small>{o.detalle}</small>}</span>
                   {o.valor === valor && <Icono n="check" />}
                 </li>

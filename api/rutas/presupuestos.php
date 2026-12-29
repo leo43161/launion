@@ -2,7 +2,7 @@
 /* Presupuestos de fabricación: despiece e insumos de un mueble, con su costo y precio. Reemplazan la planilla de Excel.
    Total de un insumo = cantidad × costo unitario × porcentual (vacío = 100 %: melamina $100.000 al 50 % = $50.000).
    Costo = suma de los totales. Precio = costo × multiplicador (2,2 en el Excel).
-   El precio final se redondea a mano. Los ve y los edita cualquier usuario del panel.
+   El precio final se redondea a mano. Los ve y los edita quien tiene precios.ver (todos menos el taller).
    Se pueden vincular a un modelo del catálogo (producto_id): el modelo muestra sus presupuestos (producto_ver).
    Cada mueble que se vende sale de un presupuesto (ventas_items.presupuesto_id): de ahí toma el nombre, la foto y el precio. */
 
@@ -11,7 +11,7 @@ const COSTO_SQL = '(SELECT ROUND(COALESCE(SUM(i.cantidad * i.costo_unitario * CO
 const FOTO_SQL = "COALESCE(NULLIF(p.url_foto, ''), (SELECT pf.url FROM productos_fotos pf WHERE pf.producto_id = p.producto_id ORDER BY pf.orden LIMIT 1))";
 
 function presupuestos_listar() {
-  usuario();
+  exigir('precios.ver');
   $presupuestos = consulta('SELECT p.id, p.nombre, p.grupo, p.producto_id, pr.nombre AS producto, p.url_foto, ' . FOTO_SQL . ' AS foto,
       p.multiplicador, p.multiplicador_lista, p.precio_final, p.precio_final_lista, ' . COSTO_SQL . ' AS costo,
       p.ancho_cm, p.alto_cm, p.profundidad_cm, p.texto_medidas, p.caracteristicas,
@@ -30,7 +30,7 @@ function presupuestos_listar() {
 }
 
 function presupuesto_ver() {
-  usuario();
+  exigir('precios.ver');
   $id = (int)($_GET['id'] ?? 0);
   $p = consulta('SELECT p.*, ' . COSTO_SQL . ' AS costo, ' . FOTO_SQL . ' AS foto, (SELECT pr.codigo FROM productos pr WHERE pr.id = p.producto_id) AS codigo
     FROM presupuestos p WHERE p.id = ?', [$id])->fetch();
@@ -51,7 +51,7 @@ function numero($datos, $clave, $min, $max, $nombre) {
 
 /** Alta o modificación (con "id"). Cortes e insumos llegan completos y se reemplazan en la misma transacción. */
 function presupuesto_guardar() {
-  usuario();
+  exigir('precios.ver');
   $e = entrada();
   $nombre = texto($e, 'nombre', 160, 'Nombre');
   if (!$nombre) fallar('Poné el nombre del mueble.');
@@ -128,7 +128,11 @@ function presupuesto_guardar() {
 
 /** {id}: se borra con su despiece e insumos. La foto queda en el servidor (puede usarla otro presupuesto, como al duplicar). */
 function presupuesto_eliminar() {
-  usuario();
-  consulta('DELETE FROM presupuestos WHERE id = ?', [(int)(entrada()['id'] ?? 0)]);
+  exigir('precios.ver');
+  $id = (int)(entrada()['id'] ?? 0);
+  // El taller y el seguimiento sacan de acá las medidas y el despiece del mueble vendido
+  $venta = consulta("SELECT v.numero FROM ventas_items i JOIN ventas v ON v.id = i.venta_id WHERE i.presupuesto_id = ? AND v.estado <> 'eliminada' ORDER BY v.numero DESC LIMIT 1", [$id])->fetchColumn();
+  if ($venta) fallar(sprintf('No se puede eliminar: se vendió en la LU-%04d y el taller usa sus medidas.', $venta), 409);
+  consulta('DELETE FROM presupuestos WHERE id = ?', [$id]);
   salir(['ok' => true]);
 }

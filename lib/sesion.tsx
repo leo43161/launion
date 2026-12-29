@@ -22,6 +22,9 @@ export function useSesion(): Sesion {
   return sesion;
 }
 
+/** La primera pantalla de cada uno: el Administrador ("*") entra al resumen, el rol Taller al tablero y los demás al catálogo. */
+export const inicioDe = (u: Usuario): string => (u.permisos.includes("*") ? "/admin/" : u.permisos.includes("taller.avanzar") ? "/admin/taller/" : "/admin/catalogo/");
+
 export function SesionProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<Usuario | null | undefined>(undefined);
 

@@ -7,9 +7,10 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
-import { ars, fecha, fechaHora, numeroVenta, parsePesos, pesos } from "@/lib/formato";
+import { ars, fecha, fechaHora, num, numeroVenta, parsePesos, pesos } from "@/lib/formato";
 import type { CajaRubro, CajaSesion, Respuestas } from "@/lib/tipos";
 import { Icono } from "@/components/Icono";
+import { TextoCorto } from "@/components/TextoCorto";
 import { Modal } from "@/components/Modal";
 import { useAviso } from "@/components/Avisos";
 
@@ -147,7 +148,7 @@ function VerCaja({ d, s, recargar }: { d: Respuestas["caja"]; s: CajaSesion; rec
                   <td className="nowrap">{fechaHora(m.hora)}</td>
                   <td className="full">
                     {m.venta_id ? <><Link className="cell-title" href={`/admin/ventas/ver/?id=${m.venta_id}`}>Cobro {numeroVenta(m.venta_numero ?? 0)}</Link><span className="cell-sub">{m.cliente}{m.anulado_en && <span style={{ color: "var(--bad)" }}> · Anulado: no suma</span>}</span></>
-                      : <><span className="cell-title">{m.rubro}</span>{m.descripcion && <span className="cell-sub">{m.descripcion}</span>}</>}
+                      : <><span className="cell-title">{m.rubro}</span>{m.descripcion && <TextoCorto que="el detalle" className="cell-sub">{m.descripcion}</TextoCorto>}</>}
                   </td>
                   <td className="hide-m small">{m.creado_por}</td>
                   <td className="num right" data-label="Monto"><b className="tnum" style={{ color: negativo ? "var(--bad)" : undefined, textDecoration: m.anulado_en ? "line-through" : undefined }}>{negativo ? "− " : "+ "}{ars(m.monto)}</b></td>
@@ -252,7 +253,11 @@ function Cerrar({ s, alGuardar, alCerrar }: { s: CajaSesion; alGuardar: () => vo
   const esperado = Number(s.esperado);
   const dif = Math.round((contado - esperado) * 100) / 100;
 
+  // Escribir la plata donde va la cantidad ("813.000" billetes de $ 20.000) cerraría la caja con miles de millones, y no se puede corregir
+  const demasiados = modo === "billetes" && BILLETES.find((b) => Number(billetes[b]) > 3000);
+
   async function cerrar() {
+    if (demasiados) return setError(`¿${num(Number(billetes[demasiados]))} billetes de ${ars(demasiados)}? Ahí va cuántos billetes hay, no la plata. Si ya sabés cuánto hay, tocá «El total».`);
     if (dif !== 0 && !motivo.trim()) return setError("No cuadra: escribí por qué.");
     setGuardando(true);
     try {

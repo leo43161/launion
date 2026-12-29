@@ -4,7 +4,7 @@
 
 export type Bit = 0 | 1;
 export type Monto = string;
-export type Permiso = "*" | "catalogo.editar" | "precios.ver" | "usuarios.editar" | "ventas.crear" | "ventas.anular" | "ventas.reportes" | "caja.usar" | "caja.anular" | "configuracion.editar";
+export type Permiso = "*" | "catalogo.editar" | "precios.ver" | "usuarios.editar" | "ventas.crear" | "ventas.anular" | "ventas.reportes" | "caja.usar" | "caja.anular" | "configuracion.editar" | "taller.avanzar" | "taller.resolver";
 
 export interface Usuario {
   id: number;
@@ -294,10 +294,12 @@ export type TipoMedio = "efectivo" | "transferencia" | "tarjeta_debito" | "tarje
 export interface VentaFila {
   id: number;
   numero: number; // se muestra LU-0001: numeroVenta()
+  codigo_seguimiento: string;
   vendido_en: string;
   fecha_entrega: string;
   tipo_entrega: TipoEntrega;
   estado: EstadoVenta;
+  motivo_estado: string | null; // por qué está en pausa o cancelada
   total: Monto;
   pagado: Monto;
   financiado: Monto; // la parte en cuotas del crédito de la casa (ya cuenta en pagado)
@@ -306,10 +308,27 @@ export interface VentaFila {
   vendedor: string;
   cliente_id: number;
   cliente: string;
+  cliente_nombre: string; // solo el de pila, para los mensajes
   dni: string | null;
-  telefono: string | null;
+  telefono: string | null; // el principal
+  telefonos: string | null; // todos, separados por un espacio: para buscar
   localidad: string | null;
   muebles: string | null; // "Cómoda · 2× Mesa de luz"
+  items: MuebleVenta[];
+}
+
+/** Un mueble en las listas de ventas: qué es y en qué etapa del taller está. */
+export interface MuebleVenta {
+  id: number;
+  nombre: string;
+  cantidad: number;
+  foto: string | null;
+  tipo: string | null; // "Cómodas"; null = a medida
+  posicion: number | null; // la etapa en curso; null = terminó todas
+  etapa: string | null;
+  etapas: number;
+  ultimo_avance: string | null;
+  problema: string | null;
 }
 
 export interface Direccion {
@@ -385,6 +404,7 @@ export interface ClienteAgenda {
   tipo: "casa" | "negocio";
   comercio: string | null;
   telefono: string | null; // el principal
+  telefonos: string | null; // todos, separados por un espacio: para buscar
   localidad: string | null;
   compras: number;
   comprado: Monto;
@@ -467,10 +487,20 @@ export interface Cobro {
 }
 
 /** La venta completa (venta_ver). */
+/** Un mueble de una venta sin seguimiento, con las etapas que le tocan: para elegir en cuál está al activarlo. */
+export interface MuebleOpciones {
+  id: number;
+  nombre: string;
+  cantidad: number;
+  foto: string | null;
+  etapas: { posicion: number; nombre: string }[];
+}
+
 export interface Venta {
   id: number;
   numero: number;
   codigo_seguimiento: string;
+  seguimiento: boolean; // sus muebles están en el taller y el cliente la puede seguir. Las de antes del taller, no
   cliente_id: number;
   vendedor_id: number;
   vendedor: string;
@@ -529,10 +559,11 @@ export interface VentaGuardar {
     tipo: "casa" | "negocio";
     comercio: { nombre_comercio: string; rubro: string; direccion: DireccionGuardar } | null;
   };
-  items: { producto_id: number | null; presupuesto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: number | null; precio_unitario: number | null; precio_lista: Bit; notas_taller: string; adjuntos: string[] }[];
+  items: { id: number; producto_id: number | null; presupuesto_id: number | null; codigo: string; nombre: string; descripcion: string; cantidad: number | null; precio_unitario: number | null; precio_lista: Bit; notas_taller: string; adjuntos: string[] }[];
   fecha_entrega: string;
   tipo_entrega: TipoEntrega;
   entrega_a: "particular" | "comercial"; // con envío, a qué dirección va: la del hogar o la del comercio
+  seguimiento: boolean; // si entra al taller. Al editar no cambia nada: se activa o se quita desde la venta
   descuento_pct: number | null; // descuento porcentual sobre el subtotal
   descuento: number | null; // descuento de monto fijo
   notas: string;
@@ -542,7 +573,74 @@ export interface VentaGuardar {
 
 /** Lo que recibe venta/editar: como el alta pero sin el plan de pago (los cobros no se tocan, se corrigen en Pagos). */
 // Al editar también se corrigen los anticipos (pagos) y la financiación (credito): como el alta, más el id.
-export type VentaEditar = VentaGuardar & { id: number };
+export type VentaEditar = VentaGuardar & { id: number }; // items[].id: el del mueble ya guardado (conserva lo que cargó el taller); 0 = nuevo
+
+/* ---------- taller (con taller.avanzar; ver la fabricación de una venta, también con ventas.crear) ---------- */
+
+/** Una etapa de un recorrido (taller_recorridos). */
+export interface EtapaRecorrido {
+  recorrido_id: number;
+  recorrido: string; // "Melamina y MDF", "Tapicería"
+  posicion: number;
+  nombre: string;
+  corto: string; // para los filtros: "Corte"
+}
+
+/** Un mueble vendido, como lo ve el taller: sin precios, y del cliente solo el nombre de pila y la localidad. */
+export interface MuebleTaller extends Medidas {
+  id: number; // el de ventas_items
+  venta_id: number;
+  numero: number;
+  estado: EstadoVenta;
+  motivo_estado: string | null;
+  fecha_entrega: string;
+  tipo_entrega: TipoEntrega;
+  entregado_en: string | null; // el de la venta
+  cliente: string;
+  localidad: string | null;
+  nombre: string;
+  codigo: string | null;
+  descripcion: string | null;
+  cantidad: number;
+  foto: string | null;
+  notas_taller: string | null;
+  extras: string[];
+  notas_terminacion: string | null;
+  material: string | null;
+  color: string | null;
+  color_secundario: string | null;
+  recorrido_id: number | null;
+  recorrido: string | null;
+  posicion: number | null; // la etapa actual; null = ya pasó por todas (o no tiene)
+  etapa: string | null;
+  corto: string | null;
+  etapas: number; // cuántas tiene su recorrido
+  ultimo_avance: string; // cuándo terminó la última etapa (o la fecha de la venta)
+  problema: string | null; // el último sin resolver
+}
+
+export interface PasoMueble {
+  id: number;
+  posicion: number;
+  nombre: string;
+  estado: "pendiente" | "en_curso" | "terminada" | "salteada";
+  iniciado_en: string | null;
+  terminado_en: string | null;
+  terminado_por: string | null;
+  nota: string | null;
+  fotos: string[];
+}
+
+export interface ProblemaMueble {
+  id: number;
+  texto: string;
+  reportado_en: string;
+  reportado_por: string;
+  resuelto_en: string | null; // null = sigue abierto
+  resuelto_por: string | null;
+}
+
+export type MuebleDetalle = MuebleTaller & { pasos: PasoMueble[]; problemas: ProblemaMueble[]; adjuntos: string[] };
 
 /* ---------- configuración del negocio (solo con configuracion.editar) ---------- */
 
@@ -590,6 +688,25 @@ export interface Configuracion {
   cuentas: CuentaBancaria[];
   posnets: Posnet[];
   localidades: Localidad[];
+}
+
+/** Un contrato o condiciones (api/rutas/documentos.php). contenido: el HTML del editor. */
+export interface DocumentoFila { id: number; nombre: string; creado_en: string; actualizado_en: string; actualizado_por: string | null }
+export interface Documento extends DocumentoFila { contenido: string }
+
+/** Las plantillas de etapas del taller y cuál usa cada categoría (null = la de su ambiente o la predeterminada). */
+export interface PlantillaEtapas {
+  id: number;
+  nombre: string;
+  descripcion: string | null;
+  es_predeterminado: Bit;
+  en_fabricacion: number; // cuántos muebles la están usando ahora
+  pasos: { id: number; nombre: string; nombre_corto: string | null; texto_cliente: string | null }[];
+}
+export interface EtapasConfig {
+  plantillas: PlantillaEtapas[];
+  categorias: { id: number; padre_id: number | null; nombre: string; plantilla_id: number | null; productos: number }[];
+  productos: { id: number; nombre: string; plantilla_id: number }[]; // los modelos que no van con la de su tipo
 }
 
 /** Cada lista se manda completa: sin id = nueva; la que no viene se borra (o se desactiva si ya la usa una venta). */
@@ -642,6 +759,28 @@ export interface TrabajoWeb {
   fotos: string[];
 }
 
+/** Lo que ve el cliente de su compra (/seguimiento/). Sin precios, apellido ni nada interno del taller. */
+export interface PedidoWeb {
+  numero: number;
+  codigo: string; // el del link
+  cliente: string; // solo el nombre
+  estado: EstadoVenta;
+  vendido_en: string;
+  fecha_entrega: string;
+  tipo_entrega: "envio" | "retiro";
+  entregado_en: string | null;
+  muebles: MuebleWeb[];
+}
+export interface MuebleWeb extends Medidas {
+  id: number;
+  nombre: string;
+  cantidad: number;
+  foto: string | null;
+  color: string | null;
+  color_secundario: string | null;
+  pasos: { id: number; nombre: string; texto: string | null; estado: "pendiente" | "en_curso" | "terminada"; terminado_en: string | null; fotos: string[] }[];
+}
+
 /** Color en stock, para la página Colores (sin proveedor: la web no los nombra). muestra: la foto de la textura; fotos: muebles o ambientes con el color. */
 export interface ColorWeb {
   id: number;
@@ -682,12 +821,14 @@ export interface Respuestas {
   ventas: { ventas: VentaFila[] };
   venta: { venta: Venta };
   "venta/nueva": OpcionesVenta;
-  "venta/guardar": { id: number; numero: number };
+  "venta/guardar": { id: number; numero: number; codigo_seguimiento: string; seguimiento: boolean };
   "venta/editar": { id: number; numero: number };
   "venta/eliminar": { ok: true };
   "venta/cobro": { ok: true };
   "venta/anular-cobro": { ok: true };
   "venta/estado": { ok: true };
+  "venta/etapas": { muebles: MuebleOpciones[] };
+  "venta/seguimiento": { ok: true };
   clientes: { clientes: ClienteFila[] };
   cliente: { cliente: Cliente; ventas: { id: number; numero: number }[] }; // sus ventas anteriores
   "clientes/agenda": { clientes: ClienteAgenda[]; recordatorios: Recordatorio[]; entregas: VentaFila[] }; // entregas: las que falta entregar
@@ -703,11 +844,27 @@ export interface Respuestas {
   "cliente/nota": { id: number };
   "cliente/nota/estado": { ok: true };
   "cliente/nota/eliminar": { ok: true };
+  taller: { etapas: EtapaRecorrido[]; muebles: MuebleTaller[] };
+  // ?id=<venta> o ?item=<mueble>: todos los de esa venta. seguimiento: para mandarle el link al cliente; null para quien no ve las ventas (el taller)
+  "taller/venta": { muebles: MuebleDetalle[]; seguimiento: { codigo: string; nombre: string } | null };
+  "taller/avanzar": { ok: true };
+  "taller/deshacer": { ok: true };
+  "taller/problema": { ok: true };
+  "taller/problema/resolver": { ok: true };
   configuracion: Configuracion;
   "configuracion/cuentas": Configuracion;
   "configuracion/posnets": Configuracion;
   "configuracion/localidades": Configuracion;
+  documentos: { documentos: DocumentoFila[] };
+  documento: { documento: Documento };
+  "documento/guardar": { id: number };
+  "documento/estado": { ok: true };
+  "configuracion/etapas": EtapasConfig;
+  "configuracion/etapas/guardar": EtapasConfig;
+  "configuracion/etapas/quitar": EtapasConfig;
+  "configuracion/etapas/uso": EtapasConfig;
   web: { ambientes: AmbienteWeb[]; modelos: ModeloWeb[]; trabajos: TrabajoWeb[]; colores: ColorWeb[]; vendedores: Record<string, string> }; // vendedores: link → WhatsApp
+  seguimiento: { pedido: PedidoWeb };
 }
 
 /** Cuerpo de las rutas POST; las que no están acá son GET. La subida de archivos va aparte: subir(). */
@@ -733,6 +890,7 @@ export interface Pedidos {
   "venta/eliminar": { id: number; motivo: string };
   "venta/cobro": PagoGuardar & { venta_id: number };
   "venta/anular-cobro": { cobro_id: number; motivo: string };
+  "venta/seguimiento": { id: number; activar: boolean; etapas?: { item_id: number; posicion: number }[]; borrar_avance?: boolean };
   "venta/estado": { id: number; estado?: EstadoVenta; motivo?: string; fecha_entrega?: string; entregada?: boolean };
   "cliente/guardar": VentaGuardar["cliente"]; // con id: los datos del cliente desde su ficha
   "caja/abrir": { monto_inicial: number | null };
@@ -742,7 +900,17 @@ export interface Pedidos {
   "cliente/nota": { cliente_id: number; texto: string; recordar_el: string }; // recordar_el "" = nota sin recordatorio
   "cliente/nota/estado": { id: number; hecha: boolean };
   "cliente/nota/eliminar": { id: number };
+  "taller/avanzar": { item_id: number; posicion: number; saltear?: boolean; nota?: string; foto?: string | null }; // posicion: la etapa que termina
+  "taller/deshacer": { item_id: number; posicion: number };
+  "taller/problema": { item_id: number; texto: string };
+  "taller/problema/resolver": { id: number };
   "configuracion/cuentas": { cuentas: CuentaGuardar[] };
   "configuracion/posnets": { posnets: PosnetGuardar[] };
   "configuracion/localidades": { localidades: LocalidadGuardar[] };
+  "documento/guardar": { id?: number; nombre: string; contenido: string };
+  "documento/estado": { id: number; eliminado: Bit };
+  "configuracion/etapas/guardar": { id?: number; nombre: string; descripcion: string; pasos: { id?: number; nombre: string; nombre_corto: string; texto_cliente: string }[] };
+  "configuracion/etapas/quitar": { id: number };
+  "configuracion/etapas/uso": { predeterminada: number; categorias: { id: number; plantilla_id: number | null }[]; productos: { id: number; plantilla_id: number }[] }; // productos: la lista completa
+  seguimiento: { codigo: string };
 }

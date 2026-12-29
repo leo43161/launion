@@ -1,6 +1,6 @@
 // Prueba de las plantillas de mensajes (lib/plantillas.ts): node --no-warnings scripts/prueba-plantillas.mjs
 import assert from "node:assert/strict";
-import { armarMensaje, sirve } from "../lib/plantillas.ts";
+import { armarMensaje, CON_CUENTAS, EJEMPLO, leerIA, malEscritas, pedidoIA, quedaCortado, sinPrecio, sirve, VARIABLES } from "../lib/plantillas.ts";
 
 const texto = "Hola! Te paso el {nombre}.\nMedidas: {medidas}\nPrecio: {precio}\n{foto}\n{vendedor} · La Unión";
 
@@ -70,6 +70,25 @@ assert.equal(armarMensaje("{codigo 50%} {precio +x}", { codigo: "05-147", precio
 assert.equal(armarMensaje("Contado {precio_contado} · Lista {precio_lista}", { precio_contado: "$ 529.999", precio_lista: "$ 549.999" }), "Contado $ 529.999 · Lista $ 549.999");
 assert.equal(armarMensaje("{precio_lista +19% /3}", { precio_lista: "$ 529.999" }), "$ 210.233");
 assert.equal(armarMensaje("6 cuotas: {precio_contado +25% /6}", { precio_contado: null }), "6 cuotas: ");
+// Todos los precios, el total y el saldo aceptan las mismas cuentas, y la de ejemplo de la ayuda sale con un monto
+assert.deepEqual(CON_CUENTAS.map((x) => x.clave), ["precio", "precio_contado", "precio_lista", "precio_local", "total", "saldo"]);
+for (const { clave, cuenta } of CON_CUENTAS) {
+  assert.equal(armarMensaje(`{${clave} 50% +8% /3}`, { [clave]: "$ 529.999" }), "$ 95.400", clave);
+  assert.match(armarMensaje(`{${clave} ${cuenta}}`, EJEMPLO), /^\$ [\d.]+$/, clave);
+  assert.deepEqual(malEscritas(`{${clave} ${cuenta}}`), [], clave);
+}
+assert.deepEqual(malEscritas("{precio_lista + 25%} {medidas /3} {precio_local -5%}"), ["{precio_lista + 25%}", "{medidas /3}"]);
+
+// Sin deuda, la plantilla que habla del {saldo} en el mismo renglón que el nombre no se ofrece (saldría "un saldo de ."); con el
+// {saldo} en su propio renglón, sí: ese renglón se saca
+assert.equal(quedaCortado("Hola {cliente}, te queda un saldo de {saldo}.", { cliente: "Ana", saldo: null }), true);
+assert.equal(quedaCortado("Hola {cliente}, te queda un saldo de {saldo}.", { cliente: "Ana", saldo: "$ 1.000" }), false);
+assert.equal(quedaCortado("Hola {cliente}.\nTe queda por pagar {saldo 50%}.", { cliente: "Ana" }), false);
+assert.equal(quedaCortado("Hola {cliente}, total {total}", { cliente: "Ana", total: "$ 1" }), false);
+// Una venta sin seguimiento: no se ofrece la plantilla que lo nombra en un renglón con otra cosa; en su propio renglón, se saca solo
+assert.equal(quedaCortado("Hola {cliente}, seguilo acá: {seguimiento}", { cliente: "Ana", seguimiento: null }), true);
+assert.equal(quedaCortado("Hola {cliente}.\nSeguilo acá: {seguimiento}", { cliente: "Ana", seguimiento: null }), false);
+assert.equal(armarMensaje("Hola {cliente}.\nSeguilo acá: {seguimiento}", { cliente: "Ana", seguimiento: null }), "Hola Ana.");
 
 // Dónde sale cada plantilla: donde se completan todas sus variables
 assert.equal(sirve(texto, "modelo"), true);
@@ -78,7 +97,15 @@ assert.equal(sirve(texto, "venta"), false);
 assert.equal(sirve("{NOMBRE} {precio +25% /6} ✔️ {caracteristicas}", "presupuesto"), true);
 assert.equal(sirve("{precio_local}", "presupuesto"), false);
 assert.equal(sirve("Contado {precio_contado} · Lista {precio_lista}", "presupuesto"), true);
-assert.equal(sirve("{precio_lista}", "modelo"), false); // contado y lista son solo de Presupuestos
+// En el Catálogo no hay contado ni lista: la plantilla sale igual, con esos renglones en blanco y un aviso para escribirlos
+assert.equal(sirve("{precio_contado} {precio_lista}", "modelo"), true);
+{
+  const t = "Te paso el {nombre}\nContado: {precio_contado}\nLista: {precio}\n3 cuotas de {precio +15% /3}\nMedidas: {medidas}";
+  assert.equal(armarMensaje(t, { nombre: "Placard", precio: "$ 100.000" }), "Te paso el Placard\nContado: \nLista: $ 100.000\n3 cuotas de $ 38.334");
+  assert.deepEqual(sinPrecio(t, { nombre: "Placard", precio: "$ 100.000" }), ["Contado: "]);
+  assert.deepEqual(sinPrecio(t, { nombre: "Placard" }), ["Contado: ", "Lista: ", "3 cuotas de "]);
+  assert.deepEqual(sinPrecio(t, { precio: "Desde $ 100.000", precio_contado: "$ 90.000" }), []); // con un "desde", las cuotas se sacan: no hay nada para escribir
+}
 const saldo = "Hola {cliente}, tu compra {venta} se entrega el {entrega}.\nTe queda por pagar {saldo}.\n{vendedor}";
 assert.equal(sirve(saldo, "venta"), true);
 assert.equal(sirve(saldo, "cliente"), false); // {venta} y {entrega} no están en Clientes
@@ -86,5 +113,30 @@ assert.equal(sirve("Hola {cliente}, debés {saldo /3}. {vendedor}", "cliente"), 
 assert.equal(sirve("Hola {cliente}, te paso el {nombre}", "venta"), false); // mezcla: no sale en ningún lado
 assert.equal(sirve("Hola {cliente}, te paso el {nombre}", "modelo"), false);
 for (const d of ["modelo", "presupuesto", "venta", "cliente"]) assert.equal(sirve("Gracias por elegirnos {hola}", d), true); // sin variables: en todos
+
+// ---------- Con IA: las instrucciones y lo que devuelve ----------
+const pedido = pedidoIA();
+for (const v of VARIABLES) assert(pedido.includes(`- {${v.clave}}: `), v.clave); // están todas
+const deEjemplo = leerIA(pedido); // el JSON de ejemplo de las instrucciones tiene que estar bien
+assert.deepEqual(deEjemplo.map((p) => [p.nombre, p.errores]), [["Precio y medidas", []]]);
+assert.match(deEjemplo[0].texto, /^Hola! Te paso el \*\{nombre\}\*\n\n📐/);
+const J = '{"plantillas":[{"nombre":"Aviso","mensaje":"Hola {cliente}!\\n\\nTe queda: {saldo}"}]}';
+const bien = [{ nombre: "Aviso", texto: "Hola {cliente}!\n\nTe queda: {saldo}", errores: [] }];
+assert.deepEqual(leerIA(J), bien);
+assert.deepEqual(leerIA("Listo! Usé {cliente} y {saldo}:\r\n```json\r\n" + J + "\r\n```\nSi querés, la cambio {avisame}."), bien);
+assert.deepEqual(leerIA("Acá va, con {cliente}: " + J + " ¡Suerte!"), bien); // sin bloque de código
+assert.deepEqual(leerIA(J.replaceAll("\\n", "\n")), bien); // con los saltos de línea sin escapar
+assert.deepEqual(leerIA(J.replaceAll('"', "”")), bien); // con las comillas cambiadas al copiar
+assert.deepEqual(leerIA('[{"nombre":"Aviso","texto":"Hola {{cliente}}!\\n\\nTe queda: {{ saldo }}"}]'), bien); // con las llaves de otros sistemas
+assert.deepEqual(leerIA('{"nombre":"Aviso","mensaje":"Hola {{cliente}}"}'), [{ nombre: "Aviso", texto: "Hola {cliente}", errores: [] }]); // una sola, sin la lista
+for (const x of ["", "hola", "{cliente}", "[]", '{"plantillas":[]}', '{"plantillas":[{"nombre":"A"', "null", "[1,2]"]) assert.deepEqual(leerIA(x), [], x);
+const errores = (mensaje, nombre = "X") => leerIA(JSON.stringify({ plantillas: [{ nombre, mensaje }] }))[0].errores.join(" ");
+assert.match(errores("Total {precio_total} y {precio + 25%}"), /^\{precio_total\}, \{precio \+ 25%\}: no son variables/);
+assert.match(errores("{medidas /3}"), /cuenta/); // cuentas solo con la plata
+assert.match(errores("Hola {cliente}, te paso el {nombre}"), /secciones distintas/);
+assert.match(errores("Hola", ""), /Falta el nombre/);
+assert.match(errores(""), /Falta el mensaje/);
+assert.match(errores("x".repeat(4001)), /muy largo/);
+assert.equal(errores("*{NOMBRE}* {precio +28,5% /6}"), "");
 
 console.log("Plantillas: todo OK");

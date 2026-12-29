@@ -60,14 +60,27 @@ function db() {
       PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
       PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
       PDO::ATTR_EMULATE_PREPARES => false, // números como números
-      // Mismo orden de texto que las tablas (la base de Ferozo viene con otro: error 1267) y hora de Tucumán para CURRENT_TIMESTAMP y CURDATE()
-      PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, time_zone = '-03:00'",
+      // Mismo orden de texto que las tablas (la base de Ferozo viene con otro: error 1267) y hora de Tucumán para CURRENT_TIMESTAMP y CURDATE().
+      // group_concat_max_len: con 1024 (lo de fábrica) se cortaba el resumen de una venta de muchos muebles, y no se la encontraba por los últimos
+      PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, time_zone = '-03:00', group_concat_max_len = 65535",
     ]));
 }
 function consulta($sql, $params = []) {
   $s = db()->prepare($sql);
   $s->execute($params);
   return $s;
+}
+/** Llama a un stored procedure y devuelve sus listas, en orden. Sus avisos (SIGNAL '45000') se le muestran a la persona tal cual. */
+function procedimiento($nombre, $params = []) {
+  try {
+    $s = consulta("CALL $nombre(" . implode(', ', array_fill(0, count($params), '?')) . ')', $params);
+    $listas = [];
+    do { if ($s->columnCount()) $listas[] = $s->fetchAll(); } while ($s->nextRowset());
+    return $listas;
+  } catch (PDOException $e) {
+    if (($e->errorInfo[0] ?? '') === '45000') fallar($e->errorInfo[2], 409);
+    throw $e;
+  }
 }
 function es_duplicado($e) { return $e instanceof PDOException && ($e->errorInfo[1] ?? 0) === 1062; }
 

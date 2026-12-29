@@ -10,6 +10,7 @@ import { api, media } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, dec, norm, parseDec, precioPresupuesto, subirPrecio } from "@/lib/formato";
 import { Icono } from "@/components/Icono";
+import { TextoCorto } from "@/components/TextoCorto";
 import { Modal } from "@/components/Modal";
 import { useAviso } from "@/components/Avisos";
 
@@ -164,7 +165,7 @@ function Precios() {
                     <td>
                       <span className="row" style={{ flexWrap: "nowrap", gap: 10 }}>
                         {x.foto ? <img className="thumb hide-s" src={media(x.foto)} alt="" loading="lazy" /> : <span className="thumb hide-s" />}
-                        <span><span className="cell-title">{x.nombre}</span><span className="cell-sub">{x.grupo}</span></span>
+                        <span><TextoCorto que="el nombre" className="cell-title">{x.nombre}</TextoCorto><span className="cell-sub">{x.grupo}</span></span>
                       </span>
                     </td>
                     {columnas.map((c, k) => {

@@ -8,11 +8,13 @@ import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import { ars, fecha, fechaHora, hoyISO, numeroVenta, telefonoLindo } from "@/lib/formato";
-import { cuandoEntrega, diasHasta, saldo, situacion } from "@/lib/ventas";
+import { conSeguimiento, faltaTerminar, LISTO } from "@/lib/taller";
+import { cuandoEntrega, diasHasta, linkFabricacion, saldo, situacion } from "@/lib/ventas";
 import type { Cliente, NotaCliente, OpcionesVenta, Respuestas } from "@/lib/tipos";
 import { DatosCliente } from "@/components/DatosCliente";
 import { CamposCliente, CamposComercio, aClienteForm, clientePedido, faltanCliente, faltanComercio, type ClienteForm } from "@/components/FormCliente";
 import { Icono } from "@/components/Icono";
+import { TextoCorto } from "@/components/TextoCorto";
 import { BotonMensaje } from "@/components/Mensaje";
 import { Modal } from "@/components/Modal";
 import { useAviso } from "@/components/Avisos";
@@ -140,7 +142,9 @@ function FichaCliente() {
                 return (
                   <tr key={v.id} className="click" onClick={() => router.push(href)}>
                     <td><Link className="cell-title" href={href} onClick={(e) => e.stopPropagation()} style={{ textDecoration: "none" }}>{numeroVenta(v.numero)}</Link><span className="cell-sub">{fecha(v.vendido_en)} · {v.vendedor}</span></td>
-                    <td className="full"><span className="small">{v.muebles}</span></td>
+                    <td className="full"><TextoCorto que={`los muebles de ${numeroVenta(v.numero)}`} className="small">{v.muebles}</TextoCorto>
+                      {v.estado !== "cancelada" && !v.entregado_en && conSeguimiento(v.items) && <Link className="cell-sub" href={linkFabricacion(v.id)} title="Ver en Fabricación" onClick={(e) => e.stopPropagation()}
+                        style={{ fontWeight: 700, color: `var(--${faltaTerminar(v.items) === LISTO ? "ok" : s.texto === "Atrasada" ? "bad" : "muted"})` }}>{faltaTerminar(v.items)}</Link>}</td>
                     <td data-label="Entrega"><span className="nowrap">{fecha(v.fecha_entrega)}</span>
                       <span className="cell-sub">{s.texto === "En curso" || s.texto === "Atrasada" ? <span style={s.texto === "Atrasada" ? { color: "var(--bad)", fontWeight: 700 } : undefined}>{cuandoEntrega(v.fecha_entrega)}</span>
                         : <span className={`badge ${s.tono}`}>{s.texto}</span>}</span></td>
